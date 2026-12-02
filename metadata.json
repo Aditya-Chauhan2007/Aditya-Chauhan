@@ -1,0 +1,6 @@
+{
+  "name": "Clarify",
+  "description": "Interactive AI concept explainer with topic search, visual diagrams, narrated AI video explainers, and adaptive question practice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

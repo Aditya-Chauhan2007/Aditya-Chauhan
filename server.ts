@@ -1,0 +1,556 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+
+function getAiClient(apiVersion?: string): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured. Please check Settings > Secrets.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function extractReadableError(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    const nested = parsed?.error?.message;
+    if (typeof nested === 'string' && nested.trim()) {
+      return nested.trim();
+    }
+  } catch {
+    // Not JSON; fall through
+  }
+  return raw;
+}
+
+function getErrorMessage(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
+    return {
+      status: 403,
+      message: 'API key permission error. Please check your GEMINI_API_KEY in Settings > Secrets.',
+    };
+  }
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+    return {
+      status: 429,
+      message: 'Rate limit reached on Gemini API. Please wait a moment and try again.',
+    };
+  }
+  if (raw.includes('not configured')) {
+    return { status: 500, message: raw };
+  }
+  return { status: 500, message: extractReadableError(raw) || 'Unexpected server error.' };
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('400') || msg.includes('403') || msg.includes('API_KEY_INVALID')) {
+        throw err;
+      }
+      if (i < retries) {
+        await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+      }
+    }
+  }
+  throw lastError;
+}
+
+const overviewAndDiagramSchema = {
+  type: Type.OBJECT,
+  properties: {
+    topic: { type: Type.STRING, description: 'Clean canonical title of the topic' },
+    category: { type: Type.STRING, description: 'Academic discipline, e.g. Physics, Biology, Computer Science, Economics' },
+    studyMinutes: { type: Type.INTEGER, description: 'Estimated study duration in minutes (3 to 8)' },
+    tagline: { type: Type.STRING, description: 'Single crisp 1-sentence hook explaining why the concept matters' },
+    summary: { type: Type.STRING, description: 'Clear 2-3 sentence core explanation tailored to the student level' },
+    analogyTitle: { type: Type.STRING, description: 'Short title for the everyday analogy' },
+    analogy: { type: Type.STRING, description: 'Memorable real-world analogy helping a student intuit the concept' },
+    coreFormulaLabel: { type: Type.STRING, description: 'Label for the core principle or equation' },
+    coreFormula: { type: Type.STRING, description: 'Concise equation, rule, or governing relationship' },
+    stages: {
+      type: Type.ARRAY,
+      description: '3 progressive learning stages building from intuition to mechanism',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          stepNumber: { type: Type.INTEGER },
+          title: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          takeaway: { type: Type.STRING },
+        },
+        required: ['stepNumber', 'title', 'summary', 'takeaway'],
+      },
+    },
+    keyTerms: {
+      type: Type.ARRAY,
+      description: '4 essential vocabulary terms with concise definitions',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          term: { type: Type.STRING },
+          definition: { type: Type.STRING },
+        },
+        required: ['term', 'definition'],
+      },
+    },
+    diagram: {
+      type: Type.OBJECT,
+      description: 'Structured spatial diagram with 5 well-spaced nodes and directional connections',
+      properties: {
+        title: { type: Type.STRING },
+        subtitle: { type: Type.STRING },
+        layoutType: { type: Type.STRING, description: 'One of: flow, cycle, layers, radial' },
+        legendNote: { type: Type.STRING },
+        nodes: {
+          type: Type.ARRAY,
+          description: '5 nodes positioned cleanly in x: 14..86 and y: 20..80 with no overlaps',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              label: { type: Type.STRING, description: 'Short 1-3 word node label' },
+              sublabel: { type: Type.STRING, description: 'Short 2-4 word role or value' },
+              detail: { type: Type.STRING, description: '2-sentence explanation shown when student clicks this node' },
+              x: { type: Type.NUMBER, description: 'Horizontal percent 14 to 86' },
+              y: { type: Type.NUMBER, description: 'Vertical percent 20 to 80' },
+              tone: { type: Type.STRING, description: 'One of: primary, secondary, accent, neutral' },
+              shape: { type: Type.STRING, description: 'One of: circle, box, hex' },
+            },
+            required: ['id', 'label', 'sublabel', 'detail', 'x', 'y', 'tone', 'shape'],
+          },
+        },
+        connections: {
+          type: Type.ARRAY,
+          description: 'Directional edges connecting node ids',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              from: { type: Type.STRING },
+              to: { type: Type.STRING },
+              label: { type: Type.STRING, description: 'Short 1-3 word edge action or signal' },
+              animated: { type: Type.BOOLEAN },
+            },
+            required: ['from', 'to', 'label', 'animated'],
+          },
+        },
+      },
+      required: ['title', 'subtitle', 'layoutType', 'nodes', 'connections', 'legendNote'],
+    },
+  },
+  required: [
+    'topic',
+    'category',
+    'studyMinutes',
+    'tagline',
+    'summary',
+    'analogyTitle',
+    'analogy',
+    'coreFormulaLabel',
+    'coreFormula',
+    'stages',
+    'keyTerms',
+    'diagram',
+  ],
+};
+
+const videoAndQuizSchema = {
+  type: Type.OBJECT,
+  properties: {
+    videoScenes: {
+      type: Type.ARRAY,
+      description: '4 progressive animated explainer video scenes with spoken narration script',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          title: { type: Type.STRING, description: 'Concise scene chapter title' },
+          narration: { type: Type.STRING, description: 'Natural spoken voiceover script (30-42 words, conversational teacher tone)' },
+          caption: { type: Type.STRING, description: 'Short 1-sentence on-screen subtitle' },
+          visualStyle: { type: Type.STRING, description: 'One of: network, wave, cycle, flow, orbit, bars' },
+          keyPoints: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '2 or 3 crisp visual callout labels displayed in the animation',
+          },
+          equation: { type: Type.STRING, description: 'Optional compact formula or relationship string' },
+          accentColor: { type: Type.STRING, description: 'One of: cobalt, emerald, amber' },
+          durationSec: { type: Type.INTEGER, description: 'Estimated duration in seconds (10 to 14)' },
+        },
+        required: ['id', 'title', 'narration', 'caption', 'visualStyle', 'keyPoints', 'accentColor', 'durationSec'],
+      },
+    },
+    questions: {
+      type: Type.ARRAY,
+      description: '5 multiple choice practice questions progressing from Concept Check to Challenge',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          difficulty: { type: Type.STRING, description: 'One of: Concept Check, Application, Challenge' },
+          question: { type: Type.STRING },
+          options: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Exactly 4 distinct answer choices',
+          },
+          correctIndex: { type: Type.INTEGER, description: '0-based index (0 to 3) of the correct option' },
+          hint: { type: Type.STRING, description: 'Helpful guiding hint without giving away the answer' },
+          explanation: { type: Type.STRING, description: 'Clear 2-sentence explanation of why the correct choice is right' },
+        },
+        required: ['id', 'difficulty', 'question', 'options', 'correctIndex', 'hint', 'explanation'],
+      },
+    },
+  },
+  required: ['videoScenes', 'questions'],
+};
+
+const quizOnlySchema = {
+  type: Type.ARRAY,
+  description: '5 brand new multiple-choice practice questions',
+  items: {
+    type: Type.OBJECT,
+    properties: {
+      id: { type: Type.STRING },
+      difficulty: { type: Type.STRING, description: 'One of: Concept Check, Application, Challenge' },
+      question: { type: Type.STRING },
+      options: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      correctIndex: { type: Type.INTEGER },
+      hint: { type: Type.STRING },
+      explanation: { type: Type.STRING },
+    },
+    required: ['id', 'difficulty', 'question', 'options', 'correctIndex', 'hint', 'explanation'],
+  },
+};
+
+const explainCache = new Map<string, Record<string, unknown>>();
+const narrateCache = new Map<string, { audioBase64: string; mimeType: string }>();
+
+function ensureWavBuffer(rawBytes: Buffer, mimeType?: string): { buffer: Buffer; mimeType: string } {
+  if (rawBytes.length >= 4 && rawBytes.subarray(0, 4).toString('ascii') === 'RIFF') {
+    return { buffer: rawBytes, mimeType: 'audio/wav' };
+  }
+  if (mimeType && !mimeType.includes('pcm') && !mimeType.includes('l16') && !mimeType.includes('L16')) {
+    return { buffer: rawBytes, mimeType };
+  }
+  // Wrap headerless 24kHz mono 16-bit PCM into a standard WAV container
+  const sampleRate = 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + rawBytes.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(rawBytes.length, 40);
+  return { buffer: Buffer.concat([header, rawBytes]), mimeType: 'audio/wav' };
+}
+
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+
+app.post('/api/explain', async (req, res) => {
+  try {
+    const topicRaw = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'High School';
+
+    if (!topicRaw) {
+      res.status(400).json({ error: 'Please enter a topic to explain.' });
+      return;
+    }
+
+    const cacheKey = `${topicRaw.toLowerCase()}::${level.toLowerCase()}`;
+    const cached = explainCache.get(cacheKey);
+    if (cached) {
+      res.json({
+        ...cached,
+        id: `topic-${Date.now()}`,
+      });
+      return;
+    }
+
+    const ai = getAiClient();
+    const corePrompt = `Create a crisp student concept breakdown and 5-node spatial diagram for "${topicRaw}" (${level} level).
+Rules:
+- Keep prose concise, accurate, and easy to scan.
+- diagram.nodes: 5 nodes spaced cleanly (x: 14..86, y: 20..80, >= 20 units apart).`;
+
+    const mediaPrompt = `Create a 4-scene animated explainer storyboard and 5 multiple-choice practice questions for "${topicRaw}" (${level} level).
+Rules:
+- videoScenes: 4 progressive scenes (30-42 words of natural spoken teacher narration each), picking visualStyle from network, wave, cycle, flow, orbit, bars.
+- questions: 5 rigorous questions (4 options each, 0-3 correctIndex, hint, concise explanation).`;
+
+    const [coreRes, mediaRes] = await Promise.all([
+      withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: corePrompt,
+          config: {
+            systemInstruction:
+              'You are Clarify, an expert educator who breaks down complex academic topics into clear mental models and spatial diagrams.',
+            responseMimeType: 'application/json',
+            responseSchema: overviewAndDiagramSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        })
+      ),
+      withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: mediaPrompt,
+          config: {
+            systemInstruction:
+              'You are Clarify, an educational video scriptwriter and assessment designer.',
+            responseMimeType: 'application/json',
+            responseSchema: videoAndQuizSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        })
+      ),
+    ]);
+
+    const coreParsed = JSON.parse((coreRes.text ?? '{}').trim());
+    const mediaParsed = JSON.parse((mediaRes.text ?? '{}').trim());
+    const bundle = {
+      id: `topic-${Date.now()}`,
+      level,
+      ...coreParsed,
+      ...mediaParsed,
+    };
+
+    if (explainCache.size >= 100) {
+      const oldestKey = explainCache.keys().next().value;
+      if (oldestKey) explainCache.delete(oldestKey);
+    }
+    explainCache.set(cacheKey, bundle);
+
+    res.json(bundle);
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/narrate', async (req, res) => {
+  try {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const voiceName = typeof req.body?.voice === 'string' ? req.body.voice : 'Kore';
+
+    if (!text) {
+      res.status(400).json({ error: 'Narration text is required.' });
+      return;
+    }
+
+    const cacheKey = `${voiceName}::${text}`;
+    const cachedAudio = narrateCache.get(cacheKey);
+    if (cachedAudio) {
+      res.json(cachedAudio);
+      return;
+    }
+
+    const ai = getAiClient('v1beta');
+
+    const synthesize = async (withMetadata: boolean) =>
+      withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.8-flash-lite-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                withMetadata
+                  ? {
+                      text,
+                      speechMetadata: {
+                        style: 'Warm, clear, engaging science and math educator',
+                      },
+                    }
+                  : {
+                      text,
+                    },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+          },
+        })
+      );
+
+    let response;
+    try {
+      response = await synthesize(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('speechMetadata') || msg.includes('INVALID_ARGUMENT') || msg.includes('400')) {
+        response = await synthesize(false);
+      } else {
+        throw err;
+      }
+    }
+
+    const inlinePart = response.candidates?.[0]?.content?.parts?.find(
+      (p) => p.inlineData?.data
+    )?.inlineData;
+
+    if (!inlinePart?.data) {
+      res.status(502).json({ error: 'Audio synthesis did not return audio data.' });
+      return;
+    }
+
+    const rawBytes = Buffer.from(inlinePart.data, 'base64');
+    const wav = ensureWavBuffer(rawBytes, inlinePart.mimeType);
+    const payload = {
+      audioBase64: wav.buffer.toString('base64'),
+      mimeType: wav.mimeType,
+    };
+
+    if (narrateCache.size >= 80) {
+      const oldest = narrateCache.keys().next().value;
+      if (oldest) narrateCache.delete(oldest);
+    }
+    narrateCache.set(cacheKey, payload);
+
+    res.json(payload);
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/practice', async (req, res) => {
+  try {
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'High School';
+    const existingQuestions = Array.isArray(req.body?.existingQuestions)
+      ? req.body.existingQuestions.slice(0, 12).join(' | ')
+      : '';
+
+    if (!topic) {
+      res.status(400).json({ error: 'Topic is required.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    const prompt = `Generate 5 fresh, distinct practice questions for "${topic}" at the "${level}" level.
+Do NOT repeat these existing questions: ${existingQuestions || 'none'}.
+Mix Conceptual Check, Application, and Challenge questions. Each must have 4 options, 0-3 correctIndex, a subtle hint, and a clear explanation.`;
+
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: quizOnlySchema,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        },
+      })
+    );
+
+    const questions = JSON.parse((response.text ?? '[]').trim());
+    res.json({ questions });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/followup', async (req, res) => {
+  try {
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'High School';
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+
+    if (!topic || !question) {
+      res.status(400).json({ error: 'Topic and follow-up question are required.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: `Topic: ${topic} (Level: ${level})\nStudent Question: ${question}\n\nAnswer clearly in 3-5 concise sentences with a concrete example if helpful.`,
+        config: {
+          systemInstruction:
+            'You are a patient, crystal-clear tutor. Answer directly without filler or markdown clutter.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        },
+      })
+    );
+
+    res.json({ answer: (response.text ?? '').trim() });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+async function startServer() {
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(__dirname, 'dist'));
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Clarify server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
