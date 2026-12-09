@@ -18,6 +18,7 @@ import {
   getDocFromServer,
   getFirestore,
   increment,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -28,7 +29,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { ConceptBundle, PracticeQuestion, StudyLevel } from './types/concept';
+import { CompetitionTrack, ConceptBundle, PracticeQuestion, StudyLevel } from './types/concept';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -113,6 +114,22 @@ export interface SavedTopicRecord extends ConceptBundle {
   updatedAtMs?: number;
 }
 
+export interface PyqAttemptRecord {
+  id: string;
+  ownerUid: string;
+  paperTitle: string;
+  exam: CompetitionTrack;
+  subject: string;
+  year: string;
+  score: string;
+  maxScore: number;
+  correct: number;
+  wrong: number;
+  total: number;
+  elapsedSec: number;
+  createdAtMs?: number;
+}
+
 function clampStr(val: string | undefined, fallback: string, maxLen: number): string {
   const cleaned = (val ?? '').trim();
   if (!cleaned) return fallback.slice(0, maxLen);
@@ -172,7 +189,7 @@ const pendingProfileEnsures = new Map<string, Promise<UserProfileDoc>>();
 
 export async function ensureUserProfile(
   user: User,
-  preferredLevel: StudyLevel = 'High School'
+  preferredLevel: StudyLevel = 'JEE Main'
 ): Promise<UserProfileDoc> {
   const existingPromise = pendingProfileEnsures.get(user.uid);
   if (existingPromise) {
@@ -245,27 +262,55 @@ function sanitizeBundleForFirestore(
   topicId: string,
   bundle: ConceptBundle
 ) {
-  const validLevels: StudyLevel[] = ['Beginner', 'High School', 'Undergraduate'];
+  const validLevels: StudyLevel[] = [
+    'JEE Main',
+    'NEET',
+    'UPSC CSE',
+    'GATE',
+    'SSC / Banking',
+    'Olympiad',
+    'Foundation',
+    'JEE / STEM',
+    'NEET / Bio',
+    'Aptitude / GS',
+    'Beginner',
+    'High School',
+    'Undergraduate',
+  ];
   const level: StudyLevel = validLevels.includes(bundle.level)
     ? bundle.level
-    : 'High School';
+    : 'JEE Main';
 
   const layoutTypes = ['flow', 'cycle', 'layers', 'radial'] as const;
   const layoutType = layoutTypes.includes(bundle.diagram?.layoutType)
     ? bundle.diagram.layoutType
     : 'flow';
 
+  const subject = clampStr(bundle.subject, '', 60);
+
   return {
     id: topicId,
     ownerUid: uid,
     topic: clampStr(bundle.topic, 'Concept', 140),
     category: clampStr(bundle.category, 'General', 60),
+    ...(subject ? { subject } : {}),
     level,
     studyMinutes: Math.min(60, Math.max(1, Math.round(bundle.studyMinutes || 5))),
+    examFocus: clampStr(bundle.examFocus, `${level} High-Yield Concept`, 140),
     tagline: clampStr(bundle.tagline, 'Interactive concept explanation.', 320),
     summary: clampStr(bundle.summary, 'Concept summary.', 2400),
     analogyTitle: clampStr(bundle.analogyTitle, 'Everyday Analogy', 140),
     analogy: clampStr(bundle.analogy, 'Think of this concept in everyday life.', 1400),
+    shortcutMethod: clampStr(
+      bundle.shortcutMethod,
+      'Check limiting cases, units, and boundary values first to eliminate wrong choices quickly.',
+      1000
+    ),
+    commonTrap: clampStr(
+      bundle.commonTrap,
+      'Watch sign conventions, unit conversions, and boundary edge cases before locking your option.',
+      1000
+    ),
     coreFormulaLabel: clampStr(bundle.coreFormulaLabel, 'Core Principle', 120),
     coreFormula: clampStr(bundle.coreFormula, 'Cause → Effect', 300),
     stages: (bundle.stages ?? []).slice(0, 8),
@@ -301,12 +346,16 @@ export async function saveSearchedTopic(
       batch.update(topicRef, {
         topic: sanitized.topic,
         category: sanitized.category,
+        ...(sanitized.subject ? { subject: sanitized.subject } : {}),
         level: sanitized.level,
         studyMinutes: sanitized.studyMinutes,
+        examFocus: sanitized.examFocus,
         tagline: sanitized.tagline,
         summary: sanitized.summary,
         analogyTitle: sanitized.analogyTitle,
         analogy: sanitized.analogy,
+        shortcutMethod: sanitized.shortcutMethod,
+        commonTrap: sanitized.commonTrap,
         coreFormulaLabel: sanitized.coreFormulaLabel,
         coreFormula: sanitized.coreFormula,
         stages: sanitized.stages,
@@ -399,6 +448,86 @@ export function subscribeUserTopics(
     (error) => {
       try {
         handleFirestoreError(error, OperationType.LIST, topicsPath);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function savePyqAttempt(
+  uid: string,
+  attempt: Omit<PyqAttemptRecord, 'id' | 'ownerUid' | 'createdAtMs'>
+): Promise<PyqAttemptRecord> {
+  const attemptId = `pyq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const attemptPath = `users/${uid}/pyqAttempts/${attemptId}`;
+  try {
+    const payload = {
+      id: attemptId,
+      ownerUid: uid,
+      paperTitle: clampStr(attempt.paperTitle, 'Previous Year Paper', 140),
+      exam: attempt.exam,
+      subject: clampStr(attempt.subject, 'All Subjects', 60),
+      year: clampStr(attempt.year, '2024', 16),
+      score: clampStr(attempt.score, '0', 20),
+      maxScore: Math.max(1, Math.min(1000, Math.round(attempt.maxScore))),
+      correct: Math.max(0, Math.min(200, Math.round(attempt.correct))),
+      wrong: Math.max(0, Math.min(200, Math.round(attempt.wrong))),
+      total: Math.max(1, Math.min(200, Math.round(attempt.total))),
+      elapsedSec: Math.max(0, Math.min(86400, Math.round(attempt.elapsedSec))),
+      createdAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'users', uid, 'pyqAttempts', attemptId), payload);
+    return {
+      ...attempt,
+      id: attemptId,
+      ownerUid: uid,
+      createdAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, attemptPath);
+  }
+}
+
+export async function deletePyqAttempt(uid: string, attemptId: string): Promise<void> {
+  const attemptPath = `users/${uid}/pyqAttempts/${attemptId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'pyqAttempts', attemptId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, attemptPath);
+  }
+}
+
+export function subscribeUserPyqAttempts(
+  uid: string,
+  onAttempts: (attempts: PyqAttemptRecord[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/pyqAttempts`;
+  const q = query(
+    collection(db, 'users', uid, 'pyqAttempts'),
+    where('ownerUid', '==', uid),
+    limit(25)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PyqAttemptRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const createdAt = data.createdAt as Timestamp | undefined;
+        return {
+          ...(data as unknown as PyqAttemptRecord),
+          id: d.id,
+          createdAtMs: createdAt?.toMillis ? createdAt.toMillis() : 0,
+        };
+      });
+      items.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+      onAttempts(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
       } catch (wrapped) {
         onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
       }

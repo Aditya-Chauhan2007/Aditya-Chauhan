@@ -3,7 +3,7 @@ import { ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
 import { WorkspaceTab } from '../types/concept';
 
 interface NavbarProps {
-  activeView: 'home' | 'workspace';
+  activeView: 'home' | 'workspace' | 'papers';
   activeTab: WorkspaceTab;
   userDisplayName: string | null;
   userEmail: string | null;
@@ -11,6 +11,7 @@ interface NavbarProps {
   isVerifiedUser: boolean;
   onNavigateHome: () => void;
   onQuickJumpTab: (tab: WorkspaceTab) => void;
+  onOpenPapers: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
 }
@@ -24,6 +25,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isVerifiedUser,
   onNavigateHome,
   onQuickJumpTab,
+  onOpenPapers,
   onOpenAuth,
   onSignOut,
 }) => {
@@ -89,6 +91,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             Practice
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPapers}
+            className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 ${
+              activeView === 'papers'
+                ? 'border-sky-600 text-slate-900'
+                : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+            }`}
+          >
+            Past Papers
           </button>
         </nav>
 

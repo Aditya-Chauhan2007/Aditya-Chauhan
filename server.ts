@@ -82,17 +82,20 @@ const overviewAndDiagramSchema = {
   type: Type.OBJECT,
   properties: {
     topic: { type: Type.STRING, description: 'Clean canonical title of the topic' },
-    category: { type: Type.STRING, description: 'Academic discipline, e.g. Physics, Biology, Computer Science, Economics' },
+    category: { type: Type.STRING, description: 'Academic discipline, e.g. Physics, Chemistry, Biology, Mathematics, Quantitative Aptitude' },
     studyMinutes: { type: Type.INTEGER, description: 'Estimated study duration in minutes (3 to 8)' },
-    tagline: { type: Type.STRING, description: 'Single crisp 1-sentence hook explaining why the concept matters' },
-    summary: { type: Type.STRING, description: 'Clear 2-3 sentence core explanation tailored to the student level' },
-    analogyTitle: { type: Type.STRING, description: 'Short title for the everyday analogy' },
-    analogy: { type: Type.STRING, description: 'Memorable real-world analogy helping a student intuit the concept' },
+    examFocus: { type: Type.STRING, description: 'Concise high-yield exam relevance label, e.g. High-Yield Numerical Core' },
+    tagline: { type: Type.STRING, description: 'Single crisp 1-sentence hook explaining why this concept wins marks in competitive exams' },
+    summary: { type: Type.STRING, description: 'Clear 2-3 sentence exam-ready core explanation tailored to the competitive track' },
+    analogyTitle: { type: Type.STRING, description: 'Short title for the everyday intuition model' },
+    analogy: { type: Type.STRING, description: 'Memorable real-world analogy helping a student lock in the mechanism quickly' },
+    shortcutMethod: { type: Type.STRING, description: 'Fast problem-solving shortcut, dimensional check, or option-elimination trick for timed tests' },
+    commonTrap: { type: Type.STRING, description: 'Most frequent exam trap or negative-marking mistake students make on this topic' },
     coreFormulaLabel: { type: Type.STRING, description: 'Label for the core principle or equation' },
-    coreFormula: { type: Type.STRING, description: 'Concise equation, rule, or governing relationship' },
+    coreFormula: { type: Type.STRING, description: 'Concise high-yield equation, rule, or governing relationship' },
     stages: {
       type: Type.ARRAY,
-      description: '3 progressive learning stages building from intuition to mechanism',
+      description: '3 progressive learning stages building from intuition to exam application',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -106,7 +109,7 @@ const overviewAndDiagramSchema = {
     },
     keyTerms: {
       type: Type.ARRAY,
-      description: '4 essential vocabulary terms with concise definitions',
+      description: '4 essential high-yield concepts or boundary conditions with concise definitions',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -133,7 +136,7 @@ const overviewAndDiagramSchema = {
               id: { type: Type.STRING },
               label: { type: Type.STRING, description: 'Short 1-3 word node label' },
               sublabel: { type: Type.STRING, description: 'Short 2-4 word role or value' },
-              detail: { type: Type.STRING, description: '2-sentence explanation shown when student clicks this node' },
+              detail: { type: Type.STRING, description: '2-sentence exam-focused explanation shown when student clicks this node' },
               x: { type: Type.NUMBER, description: 'Horizontal percent 14 to 86' },
               y: { type: Type.NUMBER, description: 'Vertical percent 20 to 80' },
               tone: { type: Type.STRING, description: 'One of: primary, secondary, accent, neutral' },
@@ -164,10 +167,13 @@ const overviewAndDiagramSchema = {
     'topic',
     'category',
     'studyMinutes',
+    'examFocus',
     'tagline',
     'summary',
     'analogyTitle',
     'analogy',
+    'shortcutMethod',
+    'commonTrap',
     'coreFormulaLabel',
     'coreFormula',
     'stages',
@@ -243,6 +249,8 @@ const quizOnlySchema = {
       correctIndex: { type: Type.INTEGER },
       hint: { type: Type.STRING },
       explanation: { type: Type.STRING },
+      sourceTag: { type: Type.STRING },
+      subject: { type: Type.STRING },
     },
     required: ['id', 'difficulty', 'question', 'options', 'correctIndex', 'hint', 'explanation'],
   },
@@ -250,6 +258,7 @@ const quizOnlySchema = {
 
 const explainCache = new Map<string, Record<string, unknown>>();
 const narrateCache = new Map<string, { audioBase64: string; mimeType: string }>();
+const pyqCache = new Map<string, Record<string, unknown>[]>();
 
 function ensureWavBuffer(rawBytes: Buffer, mimeType?: string): { buffer: Buffer; mimeType: string } {
   if (rawBytes.length >= 4 && rawBytes.subarray(0, 4).toString('ascii') === 'RIFF') {
@@ -287,14 +296,16 @@ app.use(express.json({ limit: '2mb' }));
 app.post('/api/explain', async (req, res) => {
   try {
     const topicRaw = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
-    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'High School';
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'JEE Main';
+    const subjectRaw = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const subject = subjectRaw && subjectRaw !== 'All Subjects' ? subjectRaw : '';
 
     if (!topicRaw) {
       res.status(400).json({ error: 'Please enter a topic to explain.' });
       return;
     }
 
-    const cacheKey = `${topicRaw.toLowerCase()}::${level.toLowerCase()}`;
+    const cacheKey = `${topicRaw.toLowerCase()}::${level.toLowerCase()}::${subject.toLowerCase()}`;
     const cached = explainCache.get(cacheKey);
     if (cached) {
       res.json({
@@ -305,15 +316,17 @@ app.post('/api/explain', async (req, res) => {
     }
 
     const ai = getAiClient();
-    const corePrompt = `Create a crisp student concept breakdown and 5-node spatial diagram for "${topicRaw}" (${level} level).
+    const subjectClause = subject ? ` in the ${subject} subject` : '';
+    const corePrompt = `Create a competitive-exam concept breakdown and 5-node spatial diagram for "${topicRaw}"${subjectClause} tailored specifically to the "${level}" exam track (e.g., JEE Main numericals/derivations, NEET NCERT precision, UPSC CSE Prelims/Mains policy & statement elimination, GATE engineering depth, SSC/Banking speed math, or Olympiad proof insight).
 Rules:
-- Keep prose concise, accurate, and easy to scan.
+- Highlight high-yield exam intuition, a practical time-saving shortcutMethod (formula trick, dimensional check, or statement-elimination rule), and a specific commonTrap that causes negative marks.
+- Keep prose crisp, accurate, and easy to scan under time pressure.
 - diagram.nodes: 5 nodes spaced cleanly (x: 14..86, y: 20..80, >= 20 units apart).`;
 
-    const mediaPrompt = `Create a 4-scene animated explainer storyboard and 5 multiple-choice practice questions for "${topicRaw}" (${level} level).
+    const mediaPrompt = `Create a 4-scene animated explainer storyboard and 5 competitive-exam MCQs for "${topicRaw}" (${level} exam track${subject ? `, Subject: ${subject}` : ''}).
 Rules:
-- videoScenes: 4 progressive scenes (30-42 words of natural spoken teacher narration each), picking visualStyle from network, wave, cycle, flow, orbit, bars.
-- questions: 5 rigorous questions (4 options each, 0-3 correctIndex, hint, concise explanation).`;
+- videoScenes: 4 progressive scenes (30-42 words of crisp coach voiceover each covering core mechanism, governing rule/formula, speed shortcut, and exam trap), picking visualStyle from network, wave, cycle, flow, orbit, bars.
+- questions: 5 exam-pattern MCQs matching "${level}"${subject ? ` (${subject})` : ''} style (Concept Check, Application, Challenge) with realistic distractor traps, 0-3 correctIndex, subtle strategy hint, and crisp explanation.`;
 
     const [coreRes, mediaRes] = await Promise.all([
       withRetry(() =>
@@ -322,7 +335,7 @@ Rules:
           contents: corePrompt,
           config: {
             systemInstruction:
-              'You are Clarify, an expert educator who breaks down complex academic topics into clear mental models and spatial diagrams.',
+              'You are Clarify, an elite competitive-exam mentor for JEE Main, NEET, UPSC CSE, GATE, SSC, and Olympiads who turns complex syllabus topics into high-yield mental models, speed tricks, and spatial diagrams.',
             responseMimeType: 'application/json',
             responseSchema: overviewAndDiagramSchema,
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
@@ -335,7 +348,7 @@ Rules:
           contents: mediaPrompt,
           config: {
             systemInstruction:
-              'You are Clarify, an educational video scriptwriter and assessment designer.',
+              'You are Clarify, a competitive-exam video coach and problem-setter known for JEE/NEET/UPSC/GATE-caliber MCQs and trap-proof clarity.',
             responseMimeType: 'application/json',
             responseSchema: videoAndQuizSchema,
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
@@ -349,6 +362,7 @@ Rules:
     const bundle = {
       id: `topic-${Date.now()}`,
       level,
+      ...(subject ? { subject } : {}),
       ...coreParsed,
       ...mediaParsed,
     };
@@ -461,20 +475,28 @@ app.post('/api/narrate', async (req, res) => {
 app.post('/api/practice', async (req, res) => {
   try {
     const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
-    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'High School';
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'JEE Main';
+    const subjectRaw = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const subject = subjectRaw && subjectRaw !== 'All Subjects' ? subjectRaw : '';
+    const mode = req.body?.mode === 'subject' ? 'subject' : 'topic';
     const existingQuestions = Array.isArray(req.body?.existingQuestions)
       ? req.body.existingQuestions.slice(0, 12).join(' | ')
       : '';
 
-    if (!topic) {
-      res.status(400).json({ error: 'Topic is required.' });
+    if (!topic && !subject) {
+      res.status(400).json({ error: 'Topic or subject is required.' });
       return;
     }
 
     const ai = getAiClient();
-    const prompt = `Generate 5 fresh, distinct practice questions for "${topic}" at the "${level}" level.
+    const prompt =
+      mode === 'subject'
+        ? `Generate 5 fresh, competitive-exam caliber MCQs for ${level}${subject ? ` — Subject: ${subject}` : ''} covering high-yield syllabus topics and commonly tested concepts.
 Do NOT repeat these existing questions: ${existingQuestions || 'none'}.
-Mix Conceptual Check, Application, and Challenge questions. Each must have 4 options, 0-3 correctIndex, a subtle hint, and a clear explanation.`;
+Mix Concept Check, Application, and Challenge tiers with realistic exam distractors (unit traps, sign errors, statement traps, limiting cases). Each must have 4 options, 0-3 correctIndex, a fast-solving hint, and a crisp explanation.`
+        : `Generate 5 fresh, competitive-exam caliber MCQs for "${topic}" (${level} exam pattern${subject ? `, Subject: ${subject}` : ''}).
+Do NOT repeat these existing questions: ${existingQuestions || 'none'}.
+Mix Concept Check, Application, and Challenge tiers with realistic exam distractors (unit traps, sign errors, statement traps, limiting cases). Each must have 4 options, 0-3 correctIndex, a fast-solving hint, and a crisp explanation.`;
 
     const response = await withRetry(() =>
       ai.models.generateContent({
@@ -496,10 +518,68 @@ Mix Conceptual Check, Application, and Challenge questions. Each must have 4 opt
   }
 });
 
+app.post('/api/pyq', async (req, res) => {
+  try {
+    const exam = typeof req.body?.exam === 'string' ? req.body.exam.trim() : 'JEE Main';
+    const year = typeof req.body?.year === 'string' ? req.body.year.trim() : '2024';
+    const subjectRaw = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const subject = subjectRaw && subjectRaw !== 'All Subjects' ? subjectRaw : '';
+    const existingQuestions = Array.isArray(req.body?.existingQuestions)
+      ? req.body.existingQuestions.slice(0, 12).join(' | ')
+      : '';
+
+    const cacheKey = `${exam.toLowerCase()}::${subject.toLowerCase()}::${year}::${existingQuestions ? 'more' : 'base'}`;
+    if (!existingQuestions) {
+      const cached = pyqCache.get(cacheKey);
+      if (cached) {
+        res.json({ questions: cached });
+        return;
+      }
+    }
+
+    const ai = getAiClient();
+    const subjectText = subject ? ` — Subject: ${subject}` : ' across core exam subjects';
+    const prompt = `Create a 5-question Previous Year Paper (PYQ) practice set modeled on ${exam} ${year}${subjectText}.
+Rules:
+- Represent authentic ${exam} ${year} exam difficulty, syllabus topics, numericals/statements, and trap distractors.
+- Set "sourceTag" on every item to e.g. "${exam} ${year} · ${subject || 'Core'}" and "subject" to the specific subject name (e.g. "${subject || 'Physics'}").
+- Do NOT repeat these questions: ${existingQuestions || 'none'}.
+- Provide exactly 4 options, 0-3 correctIndex, a concise elimination hint, and a clear 2-sentence explanation.`;
+
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are Clarify, an archive specialist and competitive-exam mentor for JEE Main, NEET, UPSC CSE, GATE, SSC, and Olympiads producing accurate previous-year-pattern paper questions and solutions.',
+          responseMimeType: 'application/json',
+          responseSchema: quizOnlySchema,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '[]').trim());
+    if (Array.isArray(parsed) && parsed.length > 0 && !existingQuestions) {
+      if (pyqCache.size >= 80) {
+        const oldest = pyqCache.keys().next().value;
+        if (oldest) pyqCache.delete(oldest);
+      }
+      pyqCache.set(cacheKey, parsed);
+    }
+
+    res.json({ questions: parsed });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
 app.post('/api/followup', async (req, res) => {
   try {
     const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
-    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'High School';
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : 'JEE Main';
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
 
     if (!topic || !question) {
@@ -511,10 +591,10 @@ app.post('/api/followup', async (req, res) => {
     const response = await withRetry(() =>
       ai.models.generateContent({
         model: 'gemini-3.1-flash-lite',
-        contents: `Topic: ${topic} (Level: ${level})\nStudent Question: ${question}\n\nAnswer clearly in 3-5 concise sentences with a concrete example if helpful.`,
+        contents: `Topic: ${topic} (Exam Track: ${level})\nAspirant Doubt: ${question}\n\nResolve this doubt clearly in 3-5 concise sentences, highlighting any exam shortcut or negative-marking pitfall if relevant.`,
         config: {
           systemInstruction:
-            'You are a patient, crystal-clear tutor. Answer directly without filler or markdown clutter.',
+            'You are an expert competitive-exam coach (JEE, NEET, UPSC, GATE, SSC). Answer directly and accurately without filler or markdown clutter.',
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
       })

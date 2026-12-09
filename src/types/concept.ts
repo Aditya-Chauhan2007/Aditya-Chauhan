@@ -1,4 +1,72 @@
-export type StudyLevel = 'Beginner' | 'High School' | 'Undergraduate';
+export type CompetitionTrack =
+  | 'JEE Main'
+  | 'NEET'
+  | 'UPSC CSE'
+  | 'GATE'
+  | 'SSC / Banking'
+  | 'Olympiad';
+
+export type StudyLevel =
+  | CompetitionTrack
+  | 'Foundation'
+  | 'JEE / STEM'
+  | 'NEET / Bio'
+  | 'Aptitude / GS'
+  | 'Beginner'
+  | 'High School'
+  | 'Undergraduate';
+
+export const COMPETITION_TRACKS: readonly CompetitionTrack[] = [
+  'JEE Main',
+  'NEET',
+  'UPSC CSE',
+  'GATE',
+  'SSC / Banking',
+  'Olympiad',
+] as const;
+
+export const EXAM_SUBJECTS: Record<CompetitionTrack, readonly string[]> = {
+  'JEE Main': ['All Subjects', 'Physics', 'Chemistry', 'Mathematics'],
+  NEET: ['All Subjects', 'Physics', 'Chemistry', 'Biology'],
+  'UPSC CSE': [
+    'All Subjects',
+    'Polity',
+    'Economy',
+    'History',
+    'Geography & Env',
+    'Science & Tech',
+    'CSAT',
+  ],
+  GATE: [
+    'All Subjects',
+    'CS & IT',
+    'ECE',
+    'Electrical',
+    'Mechanical',
+    'Engg Mathematics',
+    'General Aptitude',
+  ],
+  'SSC / Banking': [
+    'All Subjects',
+    'Quantitative Aptitude',
+    'Reasoning',
+    'English',
+    'General Awareness',
+  ],
+  Olympiad: ['All Subjects', 'Mathematics', 'Physics', 'Chemistry', 'Biology', 'Informatics'],
+};
+
+export function normalizeExamTrack(level: StudyLevel): CompetitionTrack {
+  if ((COMPETITION_TRACKS as readonly string[]).includes(level)) {
+    return level as CompetitionTrack;
+  }
+  if (level === 'NEET / Bio') return 'NEET';
+  if (level === 'Aptitude / GS') return 'UPSC CSE';
+  return 'JEE Main';
+}
+
+export const PYQ_YEARS = ['2024', '2023', '2022', '2021', '2020', '2019'] as const;
+export type PyqYear = (typeof PYQ_YEARS)[number];
 
 export type WorkspaceTab = 'overview' | 'image' | 'video' | 'practice';
 
@@ -49,6 +117,18 @@ export interface PracticeQuestion {
   correctIndex: number;
   hint: string;
   explanation: string;
+  sourceTag?: string;
+  subject?: string;
+}
+
+export interface PreviousYearPaper {
+  id: string;
+  title: string;
+  exam: CompetitionTrack;
+  subject: string;
+  year: string;
+  shiftOrPaper: string;
+  questions: PracticeQuestion[];
 }
 
 export interface ConceptStage {
@@ -67,12 +147,16 @@ export interface ConceptBundle {
   id: string;
   topic: string;
   category: string;
+  subject?: string;
   level: StudyLevel;
   studyMinutes: number;
+  examFocus?: string;
   tagline: string;
   summary: string;
   analogyTitle: string;
   analogy: string;
+  shortcutMethod?: string;
+  commonTrap?: string;
   coreFormulaLabel: string;
   coreFormula: string;
   stages: ConceptStage[];

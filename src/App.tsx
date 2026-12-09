@@ -1,18 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import { onIdTokenChanged, User } from 'firebase/auth';
 import { Navbar } from './components/Navbar';
 import { HomePage } from './components/HomePage';
 import { ConceptWorkspace } from './components/ConceptWorkspace';
+import { PreviousYearPapers } from './components/PreviousYearPapers';
+import { QuestionPractice } from './components/QuestionPractice';
 import { AuthModal } from './components/AuthModal';
 import { FEATURED_TOPICS } from './data/featuredTopics';
-import { ConceptBundle, PracticeQuestion, StudyLevel, WorkspaceTab } from './types/concept';
+import {
+  ConceptBundle,
+  normalizeExamTrack,
+  PracticeQuestion,
+  PreviousYearPaper,
+  StudyLevel,
+  WorkspaceTab,
+} from './types/concept';
 import {
   auth,
+  deletePyqAttempt,
   deleteSavedTopic,
   ensureUserProfile,
+  PyqAttemptRecord,
   SavedTopicRecord,
+  savePyqAttempt,
   saveSearchedTopic,
   signOutUser,
+  subscribeUserPyqAttempts,
   subscribeUserTopics,
   updateSavedTopicQuestions,
   updateUserPreferredLevel,
@@ -20,8 +34,9 @@ import {
 } from './firebase';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<'home' | 'workspace'>('home');
+  const [activeView, setActiveView] = useState<'home' | 'workspace' | 'papers'>('home');
   const [activeConcept, setActiveConcept] = useState<ConceptBundle>(FEATURED_TOPICS[0]);
+  const [activePaper, setActivePaper] = useState<PreviousYearPaper | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -32,11 +47,14 @@ export default function App() {
   const [verifiedUid, setVerifiedUid] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [savedTopics, setSavedTopics] = useState<SavedTopicRecord[]>([]);
-  const [preferredLevel, setPreferredLevel] = useState<StudyLevel>('High School');
+  const [pyqAttempts, setPyqAttempts] = useState<PyqAttemptRecord[]>([]);
+  const [preferredLevel, setPreferredLevel] = useState<StudyLevel>('JEE Main');
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [pendingSearch, setPendingSearch] = useState<{ topic: string; level: StudyLevel } | null>(
-    null
-  );
+  const [pendingSearch, setPendingSearch] = useState<{
+    topic: string;
+    level: StudyLevel;
+    subject?: string;
+  } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -50,9 +68,9 @@ export default function App() {
 
       if (user && user.emailVerified) {
         try {
-          const profile = await ensureUserProfile(user, 'High School');
+          const profile = await ensureUserProfile(user, 'JEE Main');
           setUserProfile(profile);
-          setPreferredLevel(profile.preferredLevel || 'High School');
+          setPreferredLevel(profile.preferredLevel || 'JEE Main');
           setVerifiedUid(user.uid);
         } catch (err) {
           console.error('Failed to load user profile:', err);
@@ -61,6 +79,7 @@ export default function App() {
       } else {
         setUserProfile(null);
         setSavedTopics([]);
+        setPyqAttempts([]);
         setVerifiedUid(null);
       }
     });
@@ -68,14 +87,15 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Attach Firestore topics listener ONLY when auth & token refresh & profile sync are complete
+  // Attach Firestore listeners ONLY when auth & token refresh & profile sync are complete
   useEffect(() => {
     if (!authReady || !verifiedUid) {
       setSavedTopics([]);
+      setPyqAttempts([]);
       return;
     }
 
-    const unsubscribe = subscribeUserTopics(
+    const unsubscribeTopics = subscribeUserTopics(
       verifiedUid,
       (topics) => {
         setSavedTopics(topics);
@@ -85,13 +105,26 @@ export default function App() {
       }
     );
 
-    return () => unsubscribe();
+    const unsubscribeAttempts = subscribeUserPyqAttempts(
+      verifiedUid,
+      (attempts) => {
+        setPyqAttempts(attempts);
+      },
+      (err) => {
+        console.error('PYQ attempts listener error:', err.message);
+      }
+    );
+
+    return () => {
+      unsubscribeTopics();
+      unsubscribeAttempts();
+    };
   }, [authReady, verifiedUid]);
 
   const executeTopicSearch = useCallback(
-    async (topic: string, level: StudyLevel, activeUser: User | null) => {
+    async (topic: string, level: StudyLevel, activeUser: User | null, subject?: string) => {
       if (!activeUser || !activeUser.emailVerified) {
-        setPendingSearch({ topic, level });
+        setPendingSearch({ topic, level, subject });
         setAuthModalOpen(true);
         return;
       }
@@ -99,10 +132,15 @@ export default function App() {
       setIsSearching(true);
       setSearchError(null);
 
-      // Check if user already saved this exact topic+level in Firestore
+      const cleanSubject = subject && subject !== 'All Subjects' ? subject : undefined;
+
+      // Check if user already saved this exact topic+level(+subject) in Firestore
       const normalized = topic.trim().toLowerCase();
       const existingSaved = savedTopics.find(
-        (item) => item.topic.toLowerCase() === normalized && item.level === level
+        (item) =>
+          item.topic.toLowerCase() === normalized &&
+          item.level === level &&
+          (!cleanSubject || item.subject === cleanSubject)
       );
       if (existingSaved) {
         setActiveConcept(existingSaved);
@@ -115,7 +153,10 @@ export default function App() {
 
       // Also check featured starter topics
       const featuredMatch = FEATURED_TOPICS.find(
-        (item) => item.topic.toLowerCase() === normalized && item.level === level
+        (item) =>
+          item.topic.toLowerCase() === normalized &&
+          item.level === level &&
+          (!cleanSubject || item.subject === cleanSubject)
       );
 
       try {
@@ -126,7 +167,7 @@ export default function App() {
           const response = await fetch('/api/explain', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topic, level }),
+            body: JSON.stringify({ topic, level, subject: cleanSubject }),
           });
 
           const data = await response.json();
@@ -171,8 +212,8 @@ export default function App() {
     [savedTopics, userProfile]
   );
 
-  const handleSearchTopic = async (topic: string, level: StudyLevel) => {
-    await executeTopicSearch(topic, level, currentUser);
+  const handleSearchTopic = async (topic: string, level: StudyLevel, subject?: string) => {
+    await executeTopicSearch(topic, level, currentUser, subject);
   };
 
   const handleOpenAuth = (pendingTopic?: string) => {
@@ -201,7 +242,7 @@ export default function App() {
       if (pendingSearch) {
         const queued = pendingSearch;
         setPendingSearch(null);
-        await executeTopicSearch(queued.topic, queued.level, verifiedUser);
+        await executeTopicSearch(queued.topic, queued.level, verifiedUser, queued.subject);
       }
     }
   };
@@ -226,18 +267,35 @@ export default function App() {
 
   const handleNavigateHome = () => {
     setActiveView('home');
+    setActivePaper(null);
     setSearchError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleQuickJumpTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
+    setActivePaper(null);
     setActiveView('workspace');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenPapers = () => {
+    setActivePaper(null);
+    setActiveView('papers');
+    setSearchError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSolvePaper = (paper: PreviousYearPaper) => {
+    setActivePaper(paper);
+    setActiveView('papers');
+    setSearchError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenFeatured = (bundle: ConceptBundle, tab: WorkspaceTab = 'overview') => {
     setActiveConcept(bundle);
+    setActivePaper(null);
     setActiveTab(tab);
     setActiveView('workspace');
     setSearchError(null);
@@ -259,6 +317,18 @@ export default function App() {
     }
   };
 
+  const handleSavePyqAttempt = async (
+    attempt: Omit<PyqAttemptRecord, 'id' | 'ownerUid' | 'createdAtMs'>
+  ) => {
+    if (!currentUser || !currentUser.emailVerified) return;
+    await savePyqAttempt(currentUser.uid, attempt);
+  };
+
+  const handleDeletePyqAttempt = async (attemptId: string) => {
+    if (!currentUser || !currentUser.emailVerified) return;
+    await deletePyqAttempt(currentUser.uid, attemptId);
+  };
+
   const handleDeleteSavedTopic = async (topicId: string) => {
     if (!currentUser || !currentUser.emailVerified) return;
     await deleteSavedTopic(currentUser.uid, topicId);
@@ -277,6 +347,7 @@ export default function App() {
         isVerifiedUser={isVerifiedUser}
         onNavigateHome={handleNavigateHome}
         onQuickJumpTab={handleQuickJumpTab}
+        onOpenPapers={handleOpenPapers}
         onOpenAuth={() => handleOpenAuth()}
         onSignOut={handleSignOut}
       />
@@ -292,11 +363,58 @@ export default function App() {
             onOpenAuth={handleOpenAuth}
             onSearchTopic={handleSearchTopic}
             onOpenFeatured={handleOpenFeatured}
+            onOpenPapers={handleOpenPapers}
+            onSolvePaper={handleSolvePaper}
             onDeleteSavedTopic={handleDeleteSavedTopic}
             isSearching={isSearching}
             searchError={searchError}
             savedTopics={savedTopics}
           />
+        ) : activeView === 'papers' ? (
+          activePaper ? (
+            <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+              <div className="space-y-3 border-b border-slate-200 pb-5">
+                <button
+                  type="button"
+                  onClick={() => setActivePaper(null)}
+                  className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>All Past Papers</span>
+                </button>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span>{activePaper.exam}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{activePaper.year}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{activePaper.subject}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{activePaper.shiftOrPaper}</span>
+                </div>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                  {activePaper.title}
+                </h1>
+              </div>
+
+              <QuestionPractice
+                concept={activeConcept}
+                activePaper={activePaper}
+                isAuthenticated={isVerifiedUser}
+                onAppendQuestions={handleAppendQuestions}
+                onSavePyqAttempt={handleSavePyqAttempt}
+                onOpenAuth={() => handleOpenAuth()}
+              />
+            </main>
+          ) : (
+            <PreviousYearPapers
+              initialExam={normalizeExamTrack(preferredLevel)}
+              isAuthenticated={isVerifiedUser}
+              pyqAttempts={pyqAttempts}
+              onBackHome={handleNavigateHome}
+              onOpenPaper={handleSolvePaper}
+              onDeleteAttempt={handleDeletePyqAttempt}
+            />
+          )
         ) : (
           <ConceptWorkspace
             concept={activeConcept}
@@ -309,6 +427,8 @@ export default function App() {
             isSearching={isSearching}
             searchError={searchError}
             onAppendQuestions={handleAppendQuestions}
+            onSavePyqAttempt={handleSavePyqAttempt}
+            onOpenPapers={handleOpenPapers}
           />
         )}
       </div>
@@ -355,6 +475,13 @@ export default function App() {
               className="hover:text-slate-900 transition-colors"
             >
               Practice
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenPapers}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Past Papers
             </button>
           </div>
         </div>

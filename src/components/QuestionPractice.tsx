@@ -1,48 +1,201 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookmarkCheck,
   CheckCircle2,
+  Clock,
   HelpCircle,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   Send,
   XCircle,
 } from 'lucide-react';
-import { ConceptBundle, PracticeQuestion } from '../types/concept';
+import {
+  COMPETITION_TRACKS,
+  CompetitionTrack,
+  ConceptBundle,
+  EXAM_SUBJECTS,
+  normalizeExamTrack,
+  PracticeQuestion,
+  PreviousYearPaper,
+  PYQ_YEARS,
+} from '../types/concept';
+import { CURATED_PYQ_PAPERS } from '../data/previousYearPapers';
+import { PyqAttemptRecord } from '../firebase';
 
 interface QuestionPracticeProps {
   concept: ConceptBundle;
+  activePaper?: PreviousYearPaper | null;
+  isAuthenticated?: boolean;
   onAppendQuestions: (newQuestions: PracticeQuestion[]) => void;
+  onSavePyqAttempt?: (
+    attempt: Omit<PyqAttemptRecord, 'id' | 'ownerUid' | 'createdAtMs'>
+  ) => Promise<void>;
+  onOpenPapers?: () => void;
+  onOpenAuth?: () => void;
 }
 
 type DifficultyFilter = 'All' | PracticeQuestion['difficulty'];
+type MarkingMode = 'negative' | 'upsc' | 'standard';
+
+interface QuizScope {
+  mode: 'topic' | 'subject' | 'pyq';
+  exam: CompetitionTrack;
+  subject: string;
+  year: string;
+  title: string;
+}
+
+function formatTimer(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function getMarkingLabels(mode: MarkingMode) {
+  if (mode === 'upsc') {
+    return { scheme: '+2 / -0.67', right: '+2', wrong: '-0.67' };
+  }
+  if (mode === 'negative') {
+    return { scheme: '+4 / -1', right: '+4', wrong: '-1' };
+  }
+  return { scheme: '+1 / 0', right: '+1', wrong: '0' };
+}
+
+function defaultMarkingForLevel(level: CompetitionTrack | ConceptBundle['level']): MarkingMode {
+  if (level === 'UPSC CSE' || level === 'Aptitude / GS') return 'upsc';
+  if (level === 'Beginner') return 'standard';
+  return 'negative';
+}
+
+function resolveInitialSubject(concept: ConceptBundle, exam: CompetitionTrack): string {
+  const subjects = EXAM_SUBJECTS[exam];
+  if (concept.subject && subjects.includes(concept.subject)) {
+    return concept.subject;
+  }
+  const catLower = concept.category.toLowerCase();
+  const matched = subjects.find(
+    (s) => s !== 'All Subjects' && catLower.includes(s.toLowerCase())
+  );
+  return matched || 'All Subjects';
+}
 
 export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
   concept,
+  activePaper = null,
+  isAuthenticated = false,
   onAppendQuestions,
+  onSavePyqAttempt,
+  onOpenPapers,
+  onOpenAuth,
 }) => {
+  const initialExam = activePaper ? activePaper.exam : normalizeExamTrack(concept.level);
+  const initialSubject = activePaper
+    ? activePaper.subject
+    : resolveInitialSubject(concept, initialExam);
+  const initialYear = activePaper ? activePaper.year : 'Topic Drill';
+
   const [filter, setFilter] = useState<DifficultyFilter>('All');
+  const [quizExam, setQuizExam] = useState<CompetitionTrack>(initialExam);
+  const [quizSubject, setQuizSubject] = useState<string>(initialSubject);
+  const [quizYear, setQuizYear] = useState<string>(initialYear);
+  const [activeScope, setActiveScope] = useState<QuizScope>({
+    mode: activePaper ? 'pyq' : 'topic',
+    exam: initialExam,
+    subject: initialSubject,
+    year: initialYear,
+    title: activePaper ? activePaper.title : concept.topic,
+  });
+  const [customQuestions, setCustomQuestions] = useState<PracticeQuestion[] | null>(
+    activePaper ? activePaper.questions : null
+  );
+  const [markingMode, setMarkingMode] = useState<MarkingMode>(() =>
+    defaultMarkingForLevel(activePaper ? activePaper.exam : concept.level)
+  );
   const [selectedOptions, setSelectedOptions] = useState<Record<string, number>>({});
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
   const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
   const [isGeneratingMore, setIsGeneratingMore] = useState(false);
+  const [isLoadingSubjectQuiz, setIsLoadingSubjectQuiz] = useState(false);
+  const [isSavingScore, setIsSavingScore] = useState(false);
+  const [scoreSaved, setScoreSaved] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
+
+  // Competition Drill Stopwatch
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(true);
 
   // Follow-up Tutor Q&A
   const [followUpInput, setFollowUpInput] = useState('');
   const [followUpAnswer, setFollowUpAnswer] = useState<string | null>(null);
   const [isAskingFollowUp, setIsAskingFollowUp] = useState(false);
 
+  const markingLabels = getMarkingLabels(markingMode);
+  const availableSubjects = EXAM_SUBJECTS[quizExam];
+  const activeQuestions = customQuestions ?? concept.questions;
+  const scopeChanged =
+    quizExam !== activeScope.exam ||
+    quizSubject !== activeScope.subject ||
+    quizYear !== activeScope.year;
+
+  // Reset drill state when switching concepts or activePaper
+  useEffect(() => {
+    const nextExam = activePaper ? activePaper.exam : normalizeExamTrack(concept.level);
+    const nextSubject = activePaper
+      ? activePaper.subject
+      : resolveInitialSubject(concept, nextExam);
+    const nextYear = activePaper ? activePaper.year : 'Topic Drill';
+
+    setQuizExam(nextExam);
+    setQuizSubject(nextSubject);
+    setQuizYear(nextYear);
+    setActiveScope({
+      mode: activePaper ? 'pyq' : 'topic',
+      exam: nextExam,
+      subject: nextSubject,
+      year: nextYear,
+      title: activePaper ? activePaper.title : concept.topic,
+    });
+    setCustomQuestions(activePaper ? activePaper.questions : null);
+    setFilter('All');
+    setMarkingMode(defaultMarkingForLevel(activePaper ? activePaper.exam : concept.level));
+    setSelectedOptions({});
+    setCheckedIds({});
+    setRevealedHints({});
+    setElapsedSec(0);
+    setTimerRunning(true);
+    setScoreSaved(false);
+    setFollowUpAnswer(null);
+    setQuizError(null);
+  }, [
+    concept.id,
+    concept.level,
+    concept.topic,
+    concept.category,
+    concept.subject,
+    activePaper,
+  ]);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRunning]);
+
   const visibleQuestions = useMemo(() => {
-    if (filter === 'All') return concept.questions;
-    return concept.questions.filter((q) => q.difficulty === filter);
-  }, [concept.questions, filter]);
+    if (filter === 'All') return activeQuestions;
+    return activeQuestions.filter((q) => q.difficulty === filter);
+  }, [activeQuestions, filter]);
 
   const stats = useMemo(() => {
     let answered = 0;
     let correct = 0;
     let wrong = 0;
     const wrongList: Array<{ question: PracticeQuestion; number: number; pickedIndex: number }> = [];
-    concept.questions.forEach((q, idx) => {
+    activeQuestions.forEach((q, idx) => {
       if (checkedIds[q.id]) {
         answered += 1;
         const picked = selectedOptions[q.id];
@@ -54,33 +207,225 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
         }
       }
     });
-    return { answered, correct, wrong, wrongList, total: concept.questions.length };
-  }, [concept.questions, checkedIds, selectedOptions]);
+    const maxScore =
+      markingMode === 'negative'
+        ? activeQuestions.length * 4
+        : markingMode === 'upsc'
+          ? activeQuestions.length * 2
+          : activeQuestions.length;
+    const rawExamScore =
+      markingMode === 'negative'
+        ? correct * 4 - wrong
+        : markingMode === 'upsc'
+          ? correct * 2 - wrong * (2 / 3)
+          : correct;
+    const examScore = Number.isInteger(rawExamScore)
+      ? String(rawExamScore)
+      : rawExamScore.toFixed(2);
+    const rawPenalty =
+      markingMode === 'negative'
+        ? wrong
+        : markingMode === 'upsc'
+          ? wrong * (2 / 3)
+          : 0;
+    const negativeLost = Number.isInteger(rawPenalty)
+      ? rawPenalty === 0
+        ? '0'
+        : String(rawPenalty)
+      : rawPenalty.toFixed(2);
+    const accuracyPct = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+    const avgSecPerQ = answered > 0 ? Math.round(elapsedSec / answered) : 0;
+
+    return {
+      answered,
+      correct,
+      wrong,
+      wrongList,
+      total: activeQuestions.length,
+      maxScore,
+      examScore,
+      negativeLost,
+      hasPenalty: rawPenalty > 0,
+      accuracyPct,
+      avgSecPerQ,
+    };
+  }, [activeQuestions, checkedIds, selectedOptions, markingMode, elapsedSec]);
+
+  // Stop timer once all questions are answered
+  useEffect(() => {
+    if (stats.total > 0 && stats.answered === stats.total) {
+      setTimerRunning(false);
+    }
+  }, [stats.answered, stats.total]);
 
   const handleSelectOption = (questionId: string, optionIdx: number) => {
     if (checkedIds[questionId]) return;
     setSelectedOptions((prev) => ({ ...prev, [questionId]: optionIdx }));
     setCheckedIds((prev) => ({ ...prev, [questionId]: true }));
+    setScoreSaved(false);
   };
 
   const handleResetQuiz = () => {
     setSelectedOptions({});
     setCheckedIds({});
     setRevealedHints({});
+    setElapsedSec(0);
+    setTimerRunning(true);
+    setScoreSaved(false);
+  };
+
+  const handleQuizExamChange = (nextExam: CompetitionTrack) => {
+    setQuizExam(nextExam);
+    const nextSubjects = EXAM_SUBJECTS[nextExam];
+    if (!nextSubjects.includes(quizSubject)) {
+      setQuizSubject('All Subjects');
+    }
+    setMarkingMode(defaultMarkingForLevel(nextExam));
+  };
+
+  const handleLoadSubjectQuiz = async () => {
+    setIsLoadingSubjectQuiz(true);
+    setQuizError(null);
+    try {
+      const isPyq = quizYear !== 'Topic Drill';
+
+      if (isPyq) {
+        const curated = CURATED_PYQ_PAPERS.find(
+          (p) =>
+            p.exam === quizExam &&
+            p.year === quizYear &&
+            (quizSubject === 'All Subjects' || p.subject === quizSubject)
+        );
+        if (curated) {
+          setCustomQuestions(curated.questions);
+          setActiveScope({
+            mode: 'pyq',
+            exam: curated.exam,
+            subject: curated.subject,
+            year: curated.year,
+            title: curated.title,
+          });
+          setFilter('All');
+          setSelectedOptions({});
+          setCheckedIds({});
+          setRevealedHints({});
+          setElapsedSec(0);
+          setTimerRunning(true);
+          setScoreSaved(false);
+          setIsLoadingSubjectQuiz(false);
+          return;
+        }
+      }
+
+      const endpoint = isPyq ? '/api/pyq' : '/api/practice';
+      const bodyPayload = isPyq
+        ? {
+            exam: quizExam,
+            subject: quizSubject,
+            year: quizYear,
+            existingQuestions: [],
+          }
+        : {
+            topic: quizSubject === 'All Subjects' ? quizExam : `${quizExam} ${quizSubject}`,
+            level: quizExam,
+            subject: quizSubject,
+            mode: 'subject',
+            existingQuestions: [],
+          };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not load quiz.');
+      }
+      if (Array.isArray(data.questions) && data.questions.length > 0) {
+        const stamped = data.questions.map((q: PracticeQuestion, idx: number) => ({
+          ...q,
+          id: `${isPyq ? 'pyq' : 'subj'}-${Date.now()}-${idx}`,
+        }));
+        const nextTitle = isPyq
+          ? quizSubject === 'All Subjects'
+            ? `${quizExam} ${quizYear} · Past Paper`
+            : `${quizExam} ${quizYear} · ${quizSubject}`
+          : quizSubject === 'All Subjects'
+            ? `${quizExam} Mixed Drill`
+            : `${quizExam} · ${quizSubject}`;
+        setCustomQuestions(stamped);
+        setActiveScope({
+          mode: isPyq ? 'pyq' : 'subject',
+          exam: quizExam,
+          subject: quizSubject,
+          year: quizYear,
+          title: nextTitle,
+        });
+        setFilter('All');
+        setSelectedOptions({});
+        setCheckedIds({});
+        setRevealedHints({});
+        setElapsedSec(0);
+        setTimerRunning(true);
+        setScoreSaved(false);
+      }
+    } catch (err) {
+      setQuizError(err instanceof Error ? err.message : 'Could not load quiz.');
+    } finally {
+      setIsLoadingSubjectQuiz(false);
+    }
+  };
+
+  const handleBackToTopicQuiz = () => {
+    const initialExamVal = normalizeExamTrack(concept.level);
+    const initialSubjectVal = resolveInitialSubject(concept, initialExamVal);
+    setCustomQuestions(null);
+    setQuizExam(initialExamVal);
+    setQuizSubject(initialSubjectVal);
+    setQuizYear('Topic Drill');
+    setActiveScope({
+      mode: 'topic',
+      exam: initialExamVal,
+      subject: initialSubjectVal,
+      year: 'Topic Drill',
+      title: concept.topic,
+    });
+    setMarkingMode(defaultMarkingForLevel(concept.level));
+    setFilter('All');
+    setSelectedOptions({});
+    setCheckedIds({});
+    setRevealedHints({});
+    setElapsedSec(0);
+    setTimerRunning(true);
+    setScoreSaved(false);
   };
 
   const handleGenerateMore = async () => {
     setIsGeneratingMore(true);
     setQuizError(null);
     try {
-      const res = await fetch('/api/practice', {
+      const isPyq = activeScope.mode === 'pyq';
+      const endpoint = isPyq ? '/api/pyq' : '/api/practice';
+      const bodyPayload = isPyq
+        ? {
+            exam: activeScope.exam,
+            subject: activeScope.subject,
+            year: activeScope.year,
+            existingQuestions: activeQuestions.map((q) => q.question),
+          }
+        : {
+            topic: activeScope.mode === 'topic' ? concept.topic : activeScope.title,
+            level: activeScope.exam,
+            subject: activeScope.subject,
+            mode: activeScope.mode,
+            existingQuestions: activeQuestions.map((q) => q.question),
+          };
+
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic: concept.topic,
-          level: concept.level,
-          existingQuestions: concept.questions.map((q) => q.question),
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -91,12 +436,47 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
           ...q,
           id: `${q.id || 'extra'}-${Date.now()}-${idx}`,
         }));
-        onAppendQuestions(stamped);
+        if ((activeScope.mode === 'subject' || activeScope.mode === 'pyq') && customQuestions) {
+          setCustomQuestions([...customQuestions, ...stamped]);
+        } else {
+          onAppendQuestions(stamped);
+        }
+        setTimerRunning(true);
+        setScoreSaved(false);
       }
     } catch (err) {
       setQuizError(err instanceof Error ? err.message : 'Could not load extra questions.');
     } finally {
       setIsGeneratingMore(false);
+    }
+  };
+
+  const handleSaveScore = async () => {
+    if (!isAuthenticated) {
+      onOpenAuth?.();
+      return;
+    }
+    if (!onSavePyqAttempt || stats.answered === 0 || isSavingScore) return;
+    setIsSavingScore(true);
+    setQuizError(null);
+    try {
+      await onSavePyqAttempt({
+        paperTitle: activeScope.title,
+        exam: activeScope.exam,
+        subject: activeScope.subject,
+        year: activeScope.mode === 'pyq' ? activeScope.year : 'Practice',
+        score: stats.examScore,
+        maxScore: stats.maxScore,
+        correct: stats.correct,
+        wrong: stats.wrong,
+        total: stats.total,
+        elapsedSec,
+      });
+      setScoreSaved(true);
+    } catch (err) {
+      setQuizError(err instanceof Error ? err.message : 'Could not save score.');
+    } finally {
+      setIsSavingScore(false);
     }
   };
 
@@ -112,8 +492,8 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          topic: concept.topic,
-          level: concept.level,
+          topic: activeScope.title,
+          level: activeScope.exam,
           question: q,
         }),
       });
@@ -133,69 +513,231 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Header & Score Summary */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-4">
-        <div>
-          <h2 className="font-display text-2xl font-semibold text-slate-900">
-            Practice Questions
-          </h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Test your grasp of {concept.topic} ·{' '}
-            <span className="font-mono tabular-nums font-semibold text-emerald-700">
-              {stats.correct} correct
-            </span>
-            {' · '}
-            <span className="font-mono tabular-nums font-semibold text-red-600">
-              {stats.wrong} wrong
-            </span>
-            {' · '}
-            <span className="font-mono tabular-nums text-slate-700">
-              {stats.answered}/{stats.total} answered
-            </span>
-          </p>
+      {/* Header & Competition Drill Controls */}
+      <div className="flex flex-col gap-4 border-b border-slate-200 pb-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-slate-900">
+              Competitive Practice Drill
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              {activeScope.title} ·{' '}
+              <span className="font-mono tabular-nums font-semibold text-slate-900">
+                Score {stats.examScore}/{stats.maxScore}
+              </span>
+              {' · '}
+              <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                {stats.correct} right
+              </span>
+              {' · '}
+              <span className="font-mono tabular-nums font-semibold text-red-600">
+                {stats.wrong} wrong
+              </span>
+              {' · '}
+              <span className="font-mono tabular-nums text-slate-700">
+                {stats.accuracyPct}% accuracy
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Live Drill Timer */}
+            <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs">
+              <Clock className="h-3.5 w-3.5 text-sky-600 shrink-0" aria-hidden="true" />
+              <span className="font-mono font-semibold tabular-nums text-slate-900">
+                {formatTimer(elapsedSec)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTimerRunning((r) => !r)}
+                aria-label={timerRunning ? 'Pause drill timer' : 'Resume drill timer'}
+                className="text-slate-500 hover:text-slate-900 transition-colors"
+              >
+                {timerRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+
+            {stats.answered > 0 && (
+              <button
+                type="button"
+                onClick={handleResetQuiz}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+              >
+                Reset Drill
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGenerateMore}
+              disabled={isGeneratingMore}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+            >
+              {isGeneratingMore ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{isGeneratingMore ? 'Generating…' : 'Generate 5 More'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
-            {(['All', 'Concept Check', 'Application', 'Challenge'] as const).map((tier) => (
+        {/* Exam, Subject, Year/Paper, Difficulty & Marking Options */}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                <span className="whitespace-nowrap">Exam</span>
+                <select
+                  aria-label="Quiz exam"
+                  value={quizExam}
+                  onChange={(e) => handleQuizExamChange(e.target.value as CompetitionTrack)}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-sky-600 focus:outline-none min-h-[34px]"
+                >
+                  {COMPETITION_TRACKS.map((track) => (
+                    <option key={track} value={track}>
+                      {track}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                <span className="whitespace-nowrap">Subject</span>
+                <select
+                  aria-label="Quiz subject"
+                  value={quizSubject}
+                  onChange={(e) => setQuizSubject(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-sky-600 focus:outline-none min-h-[34px]"
+                >
+                  {availableSubjects.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                <span className="whitespace-nowrap">Paper</span>
+                <select
+                  aria-label="Quiz year or mode"
+                  value={quizYear}
+                  onChange={(e) => setQuizYear(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-sky-600 focus:outline-none min-h-[34px]"
+                >
+                  <option value="Topic Drill">Topic Drill</option>
+                  {PYQ_YEARS.map((yr) => (
+                    <option key={yr} value={yr}>
+                      {yr} PYQ
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!activePaper && activeScope.mode !== 'topic' && (
+                <button
+                  type="button"
+                  onClick={handleBackToTopicQuiz}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[34px]"
+                >
+                  Back to Topic Quiz
+                </button>
+              )}
+
+              {onOpenPapers && !activePaper && (
+                <button
+                  type="button"
+                  onClick={onOpenPapers}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-50 transition-colors whitespace-nowrap shrink-0 min-h-[34px]"
+                >
+                  Past Papers Archive
+                </button>
+              )}
+
               <button
-                key={tier}
                 type="button"
-                onClick={() => setFilter(tier)}
+                onClick={handleLoadSubjectQuiz}
+                disabled={isLoadingSubjectQuiz}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[34px] disabled:opacity-60 ${
+                  scopeChanged
+                    ? 'bg-slate-900 text-white hover:bg-slate-800'
+                    : 'border border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                {isLoadingSubjectQuiz && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {isLoadingSubjectQuiz
+                    ? 'Loading Quiz…'
+                    : quizYear !== 'Topic Drill'
+                      ? quizSubject === 'All Subjects'
+                        ? `Load ${quizExam} ${quizYear} PYQ`
+                        : `Load ${quizExam} ${quizYear} · ${quizSubject}`
+                      : quizSubject === 'All Subjects'
+                        ? `Start ${quizExam} Mix`
+                        : `Start ${quizExam} · ${quizSubject}`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
+              {(['All', 'Concept Check', 'Application', 'Challenge'] as const).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => setFilter(tier)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    filter === tier
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setMarkingMode('negative')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  filter === tier
+                  markingMode === 'negative'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tier}
+                JEE / NEET (+4 / -1)
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setMarkingMode('upsc')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  markingMode === 'upsc'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                UPSC (+2 / -0.67)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarkingMode('standard')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  markingMode === 'standard'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Standard (+1 / 0)
+              </button>
+            </div>
           </div>
-
-          {stats.answered > 0 && (
-            <button
-              type="button"
-              onClick={handleResetQuiz}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
-            >
-              Reset Answers
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleGenerateMore}
-            disabled={isGeneratingMore}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
-          >
-            {isGeneratingMore ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            <span>{isGeneratingMore ? 'Generating…' : 'Generate 5 More'}</span>
-          </button>
         </div>
       </div>
 
@@ -228,12 +770,22 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono tabular-nums font-semibold text-slate-800">
                       Question {String(index + 1).padStart(2, '0')}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{q.difficulty}</span>
+                    {q.sourceTag && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-medium text-slate-700">{q.sourceTag}</span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {markingLabels.scheme}
+                    </span>
                   </div>
 
                   {isChecked && (
@@ -245,12 +797,16 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
                       {isCorrect ? (
                         <>
                           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                          <span>Correct Answer</span>
+                          <span>
+                            Correct ({markingLabels.right})
+                          </span>
                         </>
                       ) : (
                         <>
                           <XCircle className="h-4 w-4" aria-hidden="true" />
-                          <span>Wrong Answer</span>
+                          <span>
+                            Wrong ({markingLabels.wrong})
+                          </span>
                         </>
                       )}
                     </span>
@@ -328,15 +884,15 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-sky-700 transition-colors"
                     >
                       <HelpCircle className="h-3.5 w-3.5" />
-                      <span>{showHint ? 'Hide Hint' : 'Show Hint'}</span>
+                      <span>{showHint ? 'Hide Strategy Hint' : 'Show Strategy Hint'}</span>
                     </button>
-                    <span className="text-xs text-slate-400">Select an option to check</span>
+                    <span className="text-xs text-slate-400">Select an option to grade</span>
                   </div>
                 )}
 
                 {showHint && !isChecked && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                    <span className="font-semibold text-slate-900">Hint: </span>
+                    <span className="font-semibold text-slate-900">Strategy Hint: </span>
                     {q.hint}
                   </div>
                 )}
@@ -360,10 +916,16 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
           })}
         </div>
 
-        {/* Dedicated Score & Red Wrong Answers Column */}
+        {/* Dedicated Competitive Scoreboard & Red Wrong Answers Column */}
         <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
           <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-            <h3 className="text-xs font-semibold text-slate-500">Live Quiz Scoreboard</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-500">Exam Drill Scoreboard</h3>
+              <span className="font-mono text-xs tabular-nums font-semibold text-slate-900">
+                {stats.examScore} / {stats.maxScore} pts
+              </span>
+            </div>
+
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5">
                 <p className="font-mono text-xl font-bold tabular-nums text-emerald-700">
@@ -382,6 +944,49 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
                 <p className="text-[11px] font-medium text-slate-600">Left</p>
               </div>
             </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Pace</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-900">
+                  {stats.avgSecPerQ > 0 ? `${stats.avgSecPerQ}s/Q` : '--'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Penalty</span>
+                <span className="font-mono tabular-nums font-semibold text-red-600">
+                  {stats.hasPenalty ? `-${stats.negativeLost}` : '0'}
+                </span>
+              </div>
+            </div>
+
+            {onSavePyqAttempt && stats.answered > 0 && (
+              <div className="border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={handleSaveScore}
+                  disabled={isSavingScore || scoreSaved}
+                  className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
+                    scoreSaved
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60'
+                  }`}
+                >
+                  {isSavingScore ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {scoreSaved
+                      ? 'Score Saved to Account'
+                      : isAuthenticated
+                        ? 'Save Score to History'
+                        : 'Sign In to Save Score'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div
@@ -412,7 +1017,7 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
               <p className="text-xs leading-relaxed text-slate-500">
                 {stats.answered === 0
                   ? 'Any question you miss will appear here in red with the correct answer.'
-                  : 'Zero mistakes so far. Missed questions appear here for quick review.'}
+                  : 'Zero mistakes so far. Missed questions appear here for quick error-log review.'}
               </p>
             ) : (
               <div className="space-y-3">
@@ -428,7 +1033,9 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
                       </span>
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600">
                         <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Wrong</span>
+                        <span>
+                          {markingMode === 'standard' ? 'Wrong' : `Wrong (${markingLabels.wrong})`}
+                        </span>
                       </span>
                     </div>
                     <p className="text-xs font-medium text-slate-900 line-clamp-2">
@@ -454,10 +1061,10 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
       <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
         <div>
           <h3 className="font-display text-lg font-semibold text-slate-900">
-            Still unsure about a step?
+            Still unsure about a step or edge case?
           </h3>
           <p className="text-sm text-slate-600 mt-0.5">
-            Ask a follow-up question about {concept.topic} for a quick plain-language explanation.
+            Ask a follow-up question about {activeScope.title} for a crisp shortcut or exam clarification.
           </p>
         </div>
 
@@ -466,7 +1073,7 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
             type="text"
             value={followUpInput}
             onChange={(e) => setFollowUpInput(e.target.value)}
-            placeholder={`e.g., Why does ${concept.topic} matter in real life?`}
+            placeholder={`e.g., What is the fastest way to solve ${activeScope.title} questions?`}
             className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none min-h-[44px]"
           />
           <button
@@ -479,7 +1086,7 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
             ) : (
               <Send className="h-4 w-4" />
             )}
-            <span>Ask Tutor</span>
+            <span>Ask Coach</span>
           </button>
         </form>
 

@@ -35,7 +35,21 @@ service cloud.firestore {
     }
 
     function isValidLevel(lvl) {
-      return lvl is string && lvl in ['Beginner', 'High School', 'Undergraduate'];
+      return lvl is string && lvl in [
+        'JEE Main',
+        'NEET',
+        'UPSC CSE',
+        'GATE',
+        'SSC / Banking',
+        'Olympiad',
+        'Foundation',
+        'JEE / STEM',
+        'NEET / Bio',
+        'Aptitude / GS',
+        'Beginner',
+        'High School',
+        'Undergraduate'
+      ];
     }
 
     function isValidUserProfile(data, userId) {
@@ -113,12 +127,16 @@ service cloud.firestore {
           'ownerUid',
           'topic',
           'category',
+          'subject',
           'level',
           'studyMinutes',
+          'examFocus',
           'tagline',
           'summary',
           'analogyTitle',
           'analogy',
+          'shortcutMethod',
+          'commonTrap',
           'coreFormulaLabel',
           'coreFormula',
           'stages',
@@ -136,12 +154,16 @@ service cloud.firestore {
         && data.ownerUid == userId
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 140
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (!('subject' in data) || (data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60))
         && isValidLevel(data.level)
         && data.studyMinutes is int && data.studyMinutes >= 1 && data.studyMinutes <= 60
+        && (!('examFocus' in data) || (data.examFocus is string && data.examFocus.size() >= 1 && data.examFocus.size() <= 140))
         && data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 320
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2400
         && data.analogyTitle is string && data.analogyTitle.size() >= 1 && data.analogyTitle.size() <= 140
         && data.analogy is string && data.analogy.size() >= 1 && data.analogy.size() <= 1400
+        && (!('shortcutMethod' in data) || (data.shortcutMethod is string && data.shortcutMethod.size() >= 1 && data.shortcutMethod.size() <= 1000))
+        && (!('commonTrap' in data) || (data.commonTrap is string && data.commonTrap.size() >= 1 && data.commonTrap.size() <= 1000))
         && data.coreFormulaLabel is string && data.coreFormulaLabel.size() >= 1 && data.coreFormulaLabel.size() <= 120
         && data.coreFormula is string && data.coreFormula.size() >= 1 && data.coreFormula.size() <= 300
         && data.stages is list && data.stages.size() >= 1 && data.stages.size() <= 8 && data.stages[0] is map
@@ -151,6 +173,55 @@ service cloud.firestore {
         && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 40 && data.questions[0] is map
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPyqAttempt(data, userId, attemptId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'paperTitle',
+          'exam',
+          'subject',
+          'year',
+          'score',
+          'maxScore',
+          'correct',
+          'wrong',
+          'total',
+          'elapsedSec',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'paperTitle',
+          'exam',
+          'subject',
+          'year',
+          'score',
+          'maxScore',
+          'correct',
+          'wrong',
+          'total',
+          'elapsedSec',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == attemptId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.paperTitle is string && data.paperTitle.size() >= 1 && data.paperTitle.size() <= 140
+        && data.exam is string && data.exam in ['JEE Main', 'NEET', 'UPSC CSE', 'GATE', 'SSC / Banking', 'Olympiad']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.year is string && data.year.size() >= 4 && data.year.size() <= 16
+        && data.score is string && data.score.size() >= 1 && data.score.size() <= 20
+        && data.maxScore is int && data.maxScore >= 1 && data.maxScore <= 1000
+        && data.correct is int && data.correct >= 0 && data.correct <= 200
+        && data.wrong is int && data.wrong >= 0 && data.wrong <= 200
+        && data.total is int && data.total >= 1 && data.total <= 200
+        && data.elapsedSec is int && data.elapsedSec >= 0 && data.elapsedSec <= 86400
+        && data.createdAt is timestamp;
     }
 
     match /users/{userId} {
@@ -205,12 +276,16 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'topic',
                 'category',
+                'subject',
                 'level',
                 'studyMinutes',
+                'examFocus',
                 'tagline',
                 'summary',
                 'analogyTitle',
                 'analogy',
+                'shortcutMethod',
+                'commonTrap',
                 'coreFormulaLabel',
                 'coreFormula',
                 'stages',
@@ -223,6 +298,19 @@ service cloud.firestore {
             )
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(topicId);
+      }
+
+      match /pyqAttempts/{attemptId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(attemptId);
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid && userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(attemptId)
+          && isValidPyqAttempt(incoming(), userId, attemptId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(attemptId);
       }
     }
   }

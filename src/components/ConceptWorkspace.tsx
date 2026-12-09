@@ -10,6 +10,7 @@ import {
   Search,
 } from 'lucide-react';
 import { ConceptBundle, PracticeQuestion, StudyLevel, WorkspaceTab } from '../types/concept';
+import { PyqAttemptRecord } from '../firebase';
 import { ImageExplainer } from './ImageExplainer';
 import { VideoExplainer } from './VideoExplainer';
 import { QuestionPractice } from './QuestionPractice';
@@ -21,10 +22,14 @@ interface ConceptWorkspaceProps {
   onOpenAuth: (pendingTopic?: string) => void;
   onChangeTab: (tab: WorkspaceTab) => void;
   onBackHome: () => void;
-  onSearchTopic: (topic: string, level: StudyLevel) => Promise<void>;
+  onSearchTopic: (topic: string, level: StudyLevel, subject?: string) => Promise<void>;
   isSearching: boolean;
   searchError: string | null;
   onAppendQuestions: (newQuestions: PracticeQuestion[]) => void;
+  onSavePyqAttempt?: (
+    attempt: Omit<PyqAttemptRecord, 'id' | 'ownerUid' | 'createdAtMs'>
+  ) => Promise<void>;
+  onOpenPapers?: () => void;
 }
 
 export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
@@ -38,6 +43,8 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
   isSearching,
   searchError,
   onAppendQuestions,
+  onSavePyqAttempt,
+  onOpenPapers,
 }) => {
   const [quickQuery, setQuickQuery] = useState('');
 
@@ -49,7 +56,7 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
       onOpenAuth(trimmed);
       return;
     }
-    await onSearchTopic(trimmed, concept.level);
+    await onSearchTopic(trimmed, concept.level, concept.subject);
     setQuickQuery('');
   };
 
@@ -103,11 +110,17 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span>{concept.category}</span>
+            <span>{concept.subject || concept.category}</span>
             <span aria-hidden="true">·</span>
-            <span>{concept.level} Level</span>
+            <span>{concept.level} Track</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">{concept.studyMinutes} min study</span>
+            {concept.examFocus && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-sky-700">{concept.examFocus}</span>
+              </>
+            )}
           </div>
 
           <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 [text-wrap:balance] max-w-3xl">
@@ -190,6 +203,28 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
                     Governing relationship for {concept.topic}
                   </p>
                 </div>
+
+                {concept.shortcutMethod && (
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-4 space-y-1.5">
+                    <p className="text-xs font-semibold text-sky-800">
+                      Exam Speed Shortcut &amp; Elimination
+                    </p>
+                    <p className="text-sm leading-relaxed text-slate-800">
+                      {concept.shortcutMethod}
+                    </p>
+                  </div>
+                )}
+
+                {concept.commonTrap && (
+                  <div className="rounded-lg border border-red-200 bg-red-50/70 p-4 space-y-1.5">
+                    <p className="text-xs font-semibold text-red-800">
+                      Common Exam Trap (Avoid Negative Marks)
+                    </p>
+                    <p className="text-sm leading-relaxed text-red-950">
+                      {concept.commonTrap}
+                    </p>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -289,7 +324,14 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
       {activeTab === 'image' && <ImageExplainer concept={concept} />}
       {activeTab === 'video' && <VideoExplainer concept={concept} />}
       {activeTab === 'practice' && (
-        <QuestionPractice concept={concept} onAppendQuestions={onAppendQuestions} />
+        <QuestionPractice
+          concept={concept}
+          isAuthenticated={isAuthenticated}
+          onAppendQuestions={onAppendQuestions}
+          onSavePyqAttempt={onSavePyqAttempt}
+          onOpenPapers={onOpenPapers}
+          onOpenAuth={() => onOpenAuth()}
+        />
       )}
     </main>
   );

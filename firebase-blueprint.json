@@ -27,8 +27,22 @@
         },
         "preferredLevel": {
           "type": "string",
-          "description": "Default study depth level.",
-          "enum": ["Beginner", "High School", "Undergraduate"]
+          "description": "Default competitive exam track or study depth level.",
+          "enum": [
+            "JEE Main",
+            "NEET",
+            "UPSC CSE",
+            "GATE",
+            "SSC / Banking",
+            "Olympiad",
+            "Foundation",
+            "JEE / STEM",
+            "NEET / Bio",
+            "Aptitude / GS",
+            "Beginner",
+            "High School",
+            "Undergraduate"
+          ]
         },
         "searchCount": {
           "type": "integer",
@@ -78,14 +92,40 @@
           "minLength": 1,
           "maxLength": 60
         },
+        "subject": {
+          "type": "string",
+          "description": "Selected exam subject option for topic and quiz drills.",
+          "minLength": 1,
+          "maxLength": 60
+        },
         "level": {
           "type": "string",
-          "description": "Study level for this explanation.",
-          "enum": ["Beginner", "High School", "Undergraduate"]
+          "description": "Competitive exam track or study level for this explanation.",
+          "enum": [
+            "JEE Main",
+            "NEET",
+            "UPSC CSE",
+            "GATE",
+            "SSC / Banking",
+            "Olympiad",
+            "Foundation",
+            "JEE / STEM",
+            "NEET / Bio",
+            "Aptitude / GS",
+            "Beginner",
+            "High School",
+            "Undergraduate"
+          ]
         },
         "studyMinutes": {
           "type": "integer",
           "description": "Estimated study duration in minutes."
+        },
+        "examFocus": {
+          "type": "string",
+          "description": "High-yield competitive exam focus tag.",
+          "minLength": 1,
+          "maxLength": 140
         },
         "tagline": {
           "type": "string",
@@ -110,6 +150,18 @@
           "description": "Real-world analogy text.",
           "minLength": 1,
           "maxLength": 1400
+        },
+        "shortcutMethod": {
+          "type": "string",
+          "description": "Fast elimination trick or shortcut method for timed exams.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "commonTrap": {
+          "type": "string",
+          "description": "Common exam trap or mistake students make on this topic.",
+          "minLength": 1,
+          "maxLength": 1000
         },
         "coreFormulaLabel": {
           "type": "string",
@@ -175,6 +227,96 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PyqAttempt": {
+      "title": "PyqAttempt",
+      "description": "A student's saved Previous Year Paper quiz attempt and score.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the paper attempt.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the student.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperTitle": {
+          "type": "string",
+          "description": "Title of the previous year paper attempted.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "exam": {
+          "type": "string",
+          "description": "Competitive exam track.",
+          "enum": ["JEE Main", "NEET", "UPSC CSE", "GATE", "SSC / Banking", "Olympiad"]
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject filter of the paper.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "year": {
+          "type": "string",
+          "description": "Exam year.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "score": {
+          "type": "string",
+          "description": "Net score string accounting for negative marking.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "maxScore": {
+          "type": "integer",
+          "description": "Maximum possible score for the paper."
+        },
+        "correct": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "wrong": {
+          "type": "integer",
+          "description": "Number of wrong answers."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Total questions in the paper."
+        },
+        "elapsedSec": {
+          "type": "integer",
+          "description": "Time taken in seconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the attempt was saved."
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "paperTitle",
+        "exam",
+        "subject",
+        "year",
+        "score",
+        "maxScore",
+        "correct",
+        "wrong",
+        "total",
+        "elapsedSec",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -185,6 +327,10 @@
     "/users/{userId}/topics/{topicId}": {
       "schema": { "$ref": "#/entities/SavedTopic" },
       "description": "Saved concept explainers and search history owned by the parent user."
+    },
+    "/users/{userId}/pyqAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/PyqAttempt" },
+      "description": "Saved previous year paper quiz scores owned by the parent user."
     }
   }
 }

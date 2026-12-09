@@ -7,14 +7,19 @@ export const FEATURED_TOPICS: ConceptBundle[] = [
     id: 'featured-neural-networks',
     topic: 'Neural Networks',
     category: 'Computer Science',
-    level: 'High School',
+    level: 'GATE',
     studyMinutes: 5,
+    examFocus: 'GATE CS · Informatics Olympiad Core',
     tagline: 'How layered mathematical filters learn patterns from raw data without explicit rules.',
     summary:
       'An artificial neural network is a layered system of simple weighted calculators inspired by biological neurons. Rather than following hand-written if-else rules, it adjusts millions of connection weights during training until its predictions match real-world examples.',
     analogyTitle: 'An Orchestra Learning by Ear',
     analogy:
       'Imagine a choir trying to hit a chord without sheet music. Each singer listens to their neighbors, adjusts their pitch slightly after hearing feedback from the conductor, and within dozens of rehearsals the harmony locks into place.',
+    shortcutMethod:
+      'For layer output dimension questions, track matrix shapes step-by-step: if input is n×1 and hidden layer has m neurons, weight matrix W must be m×n.',
+    commonTrap:
+      'Students often forget that without a non-linear activation function, 10 stacked linear layers mathematically collapse into a single linear transformation.',
     coreFormulaLabel: 'Single Neuron Activation',
     coreFormula: 'y = σ(w₁x₁ + w₂x₂ + ... + wₙxₙ + b)',
     heroImage: '/src/assets/images/topic_neural_networks_1795189472282.jpg',
@@ -239,14 +244,19 @@ export const FEATURED_TOPICS: ConceptBundle[] = [
     id: 'featured-wave-optics',
     topic: 'Wave-Particle Optics & Diffraction',
     category: 'Physics',
-    level: 'High School',
+    level: 'JEE Main',
     studyMinutes: 4,
+    examFocus: 'JEE Main & Advanced High-Yield',
     tagline: 'Why light travels as an electromagnetic wave yet arrives in discrete energy packets called photons.',
     summary:
       'Light exhibits two complementary personalities depending on how you observe it. As it propagates through space or passes through a prism and narrow slits, it bends and interferes like a wave; when it strikes a detector or solar cell, it delivers energy in quantized packets called photons.',
     analogyTitle: 'Ripples That Deliver Tickets',
     analogy:
       'Picture ocean swells spreading evenly across a harbor and bending around a breakwater (wave behavior), yet every time a wave reaches the seawall, it deposits energy in exact single-bucket splashes rather than a continuous trickle (photon behavior).',
+    shortcutMethod:
+      'Use E(eV) ≈ 12400 / λ(Å) or 1240 / λ(nm) for instant mental photon-energy calculations without multiplying h and c.',
+    commonTrap:
+      'Increasing light intensity boosts the number of photons per second (photoelectric current), NOT the kinetic energy or stopping potential of individual electrons.',
     coreFormulaLabel: 'Photon Energy & Dispersion',
     coreFormula: 'E = h·f = h·c / λ',
     heroImage: '/src/assets/images/topic_quantum_optics_1795189471680.jpg',
@@ -472,14 +482,19 @@ export const FEATURED_TOPICS: ConceptBundle[] = [
     id: 'featured-photosynthesis',
     topic: 'Photosynthesis & Chloroplast Energy',
     category: 'Biology',
-    level: 'High School',
+    level: 'NEET',
     studyMinutes: 5,
+    examFocus: 'NEET & Biology Olympiad Core',
     tagline: 'How plant chloroplasts capture sunlight to split water and assemble glucose from thin air.',
     summary:
       'Photosynthesis converts solar energy into chemical fuel inside specialized plant organelles called chloroplasts. It unfolds in two tightly coupled stages: light-dependent reactions in the thylakoid membranes charge ATP and NADPH, which then power the Calvin cycle in the stroma to build sugar from carbon dioxide.',
     analogyTitle: 'Solar Chargers Powering a 3D Printer',
     analogy:
       'Think of the thylakoid membranes as solar panels charging reusable battery packs (ATP and NADPH), while the surrounding stroma works like a molecular 3D printer using those charged batteries to stitch CO₂ gas molecules into solid sugar.',
+    shortcutMethod:
+      'Remember stoichiometry per 1 glucose (C₆H₁₂O₆): the Calvin cycle turns 6 times, fixing 6 CO₂ and consuming 18 ATP + 12 NADPH.',
+    commonTrap:
+      'O₂ released comes strictly from H₂O photolysis in Photosystem II—never from CO₂—and cyclic photophosphorylation makes ATP only (no NADPH or O₂).',
     coreFormulaLabel: 'Overall Photosynthesis Reaction',
     coreFormula: '6 CO₂ + 6 H₂O + Light → C₆H₁₂O₆ + 6 O₂',
     heroImage: '/src/assets/images/topic_cellular_biology_1795189472938.jpg',

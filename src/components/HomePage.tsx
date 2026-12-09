@@ -10,8 +10,17 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { ConceptBundle, StudyLevel, WorkspaceTab } from '../types/concept';
+import {
+  COMPETITION_TRACKS,
+  ConceptBundle,
+  EXAM_SUBJECTS,
+  normalizeExamTrack,
+  PreviousYearPaper,
+  StudyLevel,
+  WorkspaceTab,
+} from '../types/concept';
 import { FEATURED_TOPICS, HERO_ILLUSTRATION } from '../data/featuredTopics';
+import { CURATED_PYQ_PAPERS } from '../data/previousYearPapers';
 import { SavedTopicRecord } from '../firebase';
 
 interface HomePageProps {
@@ -21,8 +30,10 @@ interface HomePageProps {
   preferredLevel: StudyLevel;
   onChangePreferredLevel: (level: StudyLevel) => void;
   onOpenAuth: (pendingTopic?: string) => void;
-  onSearchTopic: (topic: string, level: StudyLevel) => Promise<void>;
+  onSearchTopic: (topic: string, level: StudyLevel, subject?: string) => Promise<void>;
   onOpenFeatured: (bundle: ConceptBundle, tab?: WorkspaceTab) => void;
+  onOpenPapers: () => void;
+  onSolvePaper: (paper: PreviousYearPaper) => void;
   onDeleteSavedTopic: (topicId: string) => Promise<void>;
   isSearching: boolean;
   searchError: string | null;
@@ -30,37 +41,37 @@ interface HomePageProps {
 }
 
 const SUGGESTED_TOPICS = [
-  'Fourier Transform',
-  'CRISPR Gene Editing',
-  'Quantum Entanglement',
-  'Supply & Demand',
-  'Transformer Attention',
-  'Black Holes',
+  'Rotational Inertia',
+  'Monetary Policy & RBI',
+  'Enzyme Kinetics',
+  'Bayes Theorem',
+  'Constitutional Amendments',
+  'Eigenvalues & Matrices',
 ];
 
 const STUDY_CAPABILITIES = [
   {
     index: '01.',
-    title: 'Clear Concept Breakdown',
-    description: 'Structured explanations, everyday analogies, and step-by-step mental models tailored to your grade level.',
+    title: 'Shortcuts & Trap Alerts',
+    description: 'High-yield breakdowns tailored for JEE Main, NEET, UPSC CSE, GATE, and SSC with elimination tricks.',
     icon: BookOpen,
   },
   {
     index: '02.',
-    title: 'Image Explainer',
-    description: 'Interactive labeled diagrams and visual plates where every component can be clicked and inspected.',
+    title: 'Interactive Visual Map',
+    description: 'Inspectable concept diagrams linking governing formulas, constitutional articles, or reaction pathways.',
     icon: ImageIcon,
   },
   {
     index: '03.',
-    title: 'AI Video Explainer',
-    description: 'Animated multi-chapter motion graphics synchronized with clear spoken Gemini voiceover and captions.',
+    title: 'Narrated AI Video',
+    description: 'Chapter-by-chapter animated explainer boards with crisp coach voiceover and live captions.',
     icon: PlayCircle,
   },
   {
     index: '04.',
-    title: 'Question Practice',
-    description: 'Concept checks, applied scenarios, hints, and instant explanations with unlimited extra questions.',
+    title: 'Timed Exam Drill (+4 / -1)',
+    description: 'Negative-marking MCQ drills (+4/-1 & -1/3) with live pace timer and red wrong-answer review column.',
     icon: ClipboardCheck,
   },
 ];
@@ -74,6 +85,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenAuth,
   onSearchTopic,
   onOpenFeatured,
+  onOpenPapers,
+  onSolvePaper,
   onDeleteSavedTopic,
   isSearching,
   searchError,
@@ -81,13 +94,18 @@ export const HomePage: React.FC<HomePageProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState<StudyLevel>(preferredLevel);
+  const [subject, setSubject] = useState<string>('All Subjects');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [failedCards, setFailedCards] = useState<Record<string, boolean>>({});
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
 
+  const availableSubjects = EXAM_SUBJECTS[normalizeExamTrack(level)];
+
   useEffect(() => {
     setLevel(preferredLevel);
+    const nextSubjects = EXAM_SUBJECTS[normalizeExamTrack(preferredLevel)];
+    setSubject((prev) => (nextSubjects.includes(prev) ? prev : 'All Subjects'));
   }, [preferredLevel]);
 
   // Press "/" or Cmd/Ctrl+K anywhere on Home to focus topic search immediately
@@ -139,7 +157,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       onOpenAuth(trimmed);
       return;
     }
-    await onSearchTopic(trimmed, level);
+    await onSearchTopic(trimmed, level, subject);
   };
 
   const handleQuickTopic = async (topicName: string) => {
@@ -149,11 +167,15 @@ export const HomePage: React.FC<HomePageProps> = ({
       onOpenAuth(topicName);
       return;
     }
-    await onSearchTopic(topicName, level);
+    await onSearchTopic(topicName, level, subject);
   };
 
   const handleLevelClick = (lvl: StudyLevel) => {
     setLevel(lvl);
+    const nextSubjects = EXAM_SUBJECTS[normalizeExamTrack(lvl)];
+    if (!nextSubjects.includes(subject)) {
+      setSubject('All Subjects');
+    }
     onChangePreferredLevel(lvl);
   };
 
@@ -173,13 +195,13 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="lg:col-span-7 flex flex-col justify-between space-y-7">
           <div className="space-y-4">
             <p className="text-xs font-medium text-slate-500">
-              Interactive Study Studio · Visuals, Video &amp; Practice
+              Competitive Exam Prep · JEE Main · NEET · UPSC CSE · GATE · SSC &amp; Olympiads
             </p>
             <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.08] [text-wrap:balance] max-w-2xl">
-              Understand any concept in minutes
+              Master high-yield concepts for competitive exams
             </h1>
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-              Search any topic across science, math, coding, or economics. Explore interactive concept diagrams, watch narrated AI explainer videos, and test yourself with practice questions.
+              Built for aspirants preparing for JEE Mains, NEET, UPSC, GATE, SSC, and Olympiads. Search any topic for elimination shortcuts, trap alerts, visual diagrams, narrated AI videos, and timed negative-marking drills.
             </p>
           </div>
 
@@ -204,8 +226,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                     }}
                     placeholder={
                       isAuthenticated
-                        ? 'Search any topic (press / to focus)…'
-                        : 'Enter a topic, then sign in to explain & save…'
+                        ? 'Search any exam topic (press / to focus)…'
+                        : 'Enter an exam topic, then sign in to explain & save…'
                     }
                     aria-label="Search a concept or topic"
                     className="w-full rounded-xl border border-slate-300 bg-white pl-11 pr-4 py-3.5 text-base text-slate-900 placeholder:text-slate-400 shadow-xs focus:border-sky-600 focus:outline-none min-h-[50px]"
@@ -309,24 +331,46 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </div>
               )}
 
-              {/* Level Selector */}
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <span className="text-xs font-medium text-slate-500">Study level:</span>
-                <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
-                  {(['Beginner', 'High School', 'Undergraduate'] as const).map((lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => handleLevelClick(lvl)}
-                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        level === lvl
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {lvl}
-                    </button>
-                  ))}
+              {/* Competition Exam Track & Subject Selector */}
+              <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-medium text-slate-500">Exam track:</span>
+                  <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-1">
+                    {COMPETITION_TRACKS.map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => handleLevelClick(lvl)}
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          level === lvl
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-medium text-slate-500">Subject:</span>
+                  <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-1">
+                    {availableSubjects.map((subj) => (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => setSubject(subj)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          subject === subj
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {subj}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </form>
@@ -372,9 +416,9 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             )}
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-transparent p-5 text-white">
-              <p className="text-xs text-slate-200">Every topic generates four study tools</p>
+              <p className="text-xs text-slate-200">Built for speed, retention, and accuracy</p>
               <p className="font-display text-base font-semibold mt-0.5">
-                Diagram · Video · Overview · Quiz
+                Shortcuts · Visuals · Video · +4/-1 Drill
               </p>
             </div>
           </div>
@@ -592,6 +636,74 @@ export const HomePage: React.FC<HomePageProps> = ({
                   className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0"
                 >
                   <span>Study</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Previous Year Papers Quick Launch */}
+      <section className="space-y-6">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between border-b border-slate-200 pb-4">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-slate-900">
+              Previous Year Papers
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              Solve 2024–2019 exam papers by exam and subject with timed negative marking.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenPapers}
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <span>All Years &amp; Custom Paper</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {CURATED_PYQ_PAPERS.map((paper) => (
+            <article
+              key={paper.id}
+              className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <span>{paper.exam}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{paper.year}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{paper.subject}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSolvePaper(paper)}
+                  className="text-left block"
+                >
+                  <h3 className="font-display text-lg font-semibold text-slate-900 hover:text-sky-700 transition-colors leading-snug">
+                    {paper.title}
+                  </h3>
+                </button>
+                <p className="text-xs text-slate-600">
+                  {paper.shiftOrPaper} ·{' '}
+                  <span className="font-mono tabular-nums">{paper.questions.length} questions</span>
+                </p>
+              </div>
+
+              <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
+                <span className="font-mono text-xs tabular-nums text-slate-500">
+                  {paper.exam === 'UPSC CSE' ? '+2 / -0.67' : '+4 / -1'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSolvePaper(paper)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0"
+                >
+                  <span>Solve Paper</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
