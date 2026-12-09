@@ -256,6 +256,48 @@ const quizOnlySchema = {
   },
 };
 
+const notesQuizSchema = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING, description: 'Concise 2-6 word title summarizing the uploaded notes' },
+    subject: { type: Type.STRING, description: 'Academic subject of the notes' },
+    summary: { type: Type.STRING, description: 'Clear 3-4 sentence revision summary synthesized directly from the student notes' },
+    keyPoints: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '4 to 6 high-yield takeaways, formulas, or definitions extracted directly from the notes',
+    },
+    extractedText: {
+      type: Type.STRING,
+      description: 'Clean structured text transcription/digest of the core facts, formulas, and definitions in the notes (up to 5000 chars)',
+    },
+    questions: {
+      type: Type.ARRAY,
+      description: 'Multiple-choice questions generated strictly from the provided notes',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          difficulty: { type: Type.STRING, description: 'One of: Concept Check, Application, Challenge' },
+          question: { type: Type.STRING },
+          options: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Exactly 4 answer choices',
+          },
+          correctIndex: { type: Type.INTEGER, description: '0-based index (0 to 3)' },
+          hint: { type: Type.STRING },
+          explanation: { type: Type.STRING },
+          sourceTag: { type: Type.STRING },
+          subject: { type: Type.STRING },
+        },
+        required: ['id', 'difficulty', 'question', 'options', 'correctIndex', 'hint', 'explanation'],
+      },
+    },
+  },
+  required: ['title', 'subject', 'summary', 'keyPoints', 'extractedText', 'questions'],
+};
+
 const explainCache = new Map<string, Record<string, unknown>>();
 const narrateCache = new Map<string, { audioBase64: string; mimeType: string }>();
 const pyqCache = new Map<string, Record<string, unknown>[]>();
@@ -290,7 +332,16 @@ function ensureWavBuffer(rawBytes: Buffer, mimeType?: string): { buffer: Buffer;
   return { buffer: Buffer.concat([header, rawBytes]), mimeType: 'audio/wav' };
 }
 
+const ALLOWED_NOTE_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+]);
+
 const app = express();
+app.use('/api/notes-quiz', express.json({ limit: '16mb' }));
 app.use(express.json({ limit: '2mb' }));
 
 app.post('/api/explain', async (req, res) => {
@@ -601,6 +652,219 @@ app.post('/api/followup', async (req, res) => {
     );
 
     res.json({ answer: (response.text ?? '').trim() });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/notes-quiz', async (req, res) => {
+  try {
+    const rawSourceType = typeof req.body?.sourceType === 'string' ? req.body.sourceType.trim() : 'text';
+    const sourceType: 'text' | 'photo' | 'pdf' =
+      rawSourceType === 'photo' || rawSourceType === 'pdf' ? rawSourceType : 'text';
+
+    const customTitle = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 140) : '';
+    const noteText = typeof req.body?.noteText === 'string' ? req.body.noteText.trim().slice(0, 25000) : '';
+    const exam = typeof req.body?.exam === 'string' ? req.body.exam.trim().slice(0, 40) : 'JEE Main';
+    const subjectRaw = typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 60) : '';
+    const subject = subjectRaw && subjectRaw !== 'All Subjects' ? subjectRaw : '';
+    const rawCount = Number(req.body?.questionCount);
+    const questionCount = Number.isFinite(rawCount)
+      ? Math.min(10, Math.max(5, Math.round(rawCount)))
+      : 5;
+
+    let fileBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64.trim() : '';
+    let fileMimeType =
+      typeof req.body?.fileMimeType === 'string' ? req.body.fileMimeType.trim().toLowerCase() : '';
+    if (fileMimeType === 'image/jpg') {
+      fileMimeType = 'image/jpeg';
+    }
+
+    if (fileBase64.startsWith('data:')) {
+      const commaIdx = fileBase64.indexOf(',');
+      if (commaIdx !== -1) {
+        fileBase64 = fileBase64.slice(commaIdx + 1).trim();
+      }
+    }
+
+    const parts: Array<
+      | { inlineData: { mimeType: string; data: string } }
+      | { text: string }
+    > = [];
+
+    if (sourceType === 'photo' || sourceType === 'pdf') {
+      if (!fileBase64 || !fileMimeType) {
+        res.status(400).json({
+          error:
+            sourceType === 'pdf'
+              ? 'Please upload a PDF file of your notes.'
+              : 'Please upload or paste a photo of your notes.',
+        });
+        return;
+      }
+      if (sourceType === 'pdf' && fileMimeType !== 'application/pdf') {
+        res.status(400).json({ error: 'Only PDF files (.pdf) are supported in PDF mode.' });
+        return;
+      }
+      if (sourceType === 'photo' && !ALLOWED_NOTE_IMAGE_MIMES.has(fileMimeType)) {
+        res.status(400).json({
+          error: 'Unsupported image format. Please use JPG, PNG, WEBP, or HEIC.',
+        });
+        return;
+      }
+      // Enforce ~10 MB decoded limit (~14M base64 chars)
+      if (fileBase64.length > 14_000_000) {
+        res.status(400).json({ error: 'Uploaded file is too large. Please keep files under 10 MB.' });
+        return;
+      }
+
+      parts.push({
+        inlineData: {
+          mimeType: fileMimeType,
+          data: fileBase64,
+        },
+      });
+    } else if (noteText.length < 20) {
+      res.status(400).json({
+        error: 'Please paste or write at least a couple of sentences (20+ characters) of notes.',
+      });
+      return;
+    }
+
+    const promptLines = [
+      `Analyze the student's ${sourceType === 'pdf' ? 'PDF document' : sourceType === 'photo' ? 'note photo/scan' : 'written study notes'} and generate a clean revision summary plus ${questionCount} competitive-exam MCQs (${exam} track${subject ? `, Subject: ${subject}` : ''}).`,
+      customTitle ? `Suggested title from student: "${customTitle}".` : '',
+      noteText ? `Student written notes / focus instructions:\n"""\n${noteText}\n"""` : '',
+      `Rules:
+- Read every readable formula, definition, date, article, reaction, or diagram label in the notes accurately.
+- Ground all keyPoints and all ${questionCount} questions strictly in the content of these notes (plus standard ${exam}-level reasoning/distractors around them).
+- extractedText: provide a crisp, readable text transcription/digest of the notes (up to 5000 chars) so the student can revise or generate extra questions later.
+- keyPoints: 4 to 6 concise, high-yield bullet takeaways.
+- questions: ${questionCount} MCQs mixing Concept Check, Application, and Challenge tiers with exactly 4 options each, 0-3 correctIndex, strategy hint, and 2-sentence explanation.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    parts.push({ text: promptLines });
+
+    const ai = getAiClient();
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts },
+        config: {
+          systemInstruction:
+            'You are Clarify, an expert competitive-exam study assistant. You transcribe student PDFs, handwritten/book photos, and pasted notes cleanly and turn them into high-yield summaries and exam-caliber MCQs.',
+          responseMimeType: 'application/json',
+          responseSchema: notesQuizSchema,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      title?: string;
+      subject?: string;
+      summary?: string;
+      keyPoints?: string[];
+      extractedText?: string;
+      questions?: Array<Record<string, unknown>>;
+    };
+
+    const finalTitle = (customTitle || parsed.title || 'Study Notes').trim().slice(0, 140);
+    const finalSubject = (subject || parsed.subject || 'General').trim().slice(0, 60);
+    const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const formattedQuestions = rawQuestions.map((q, idx) => ({
+      ...q,
+      id: `noteq-${Date.now()}-${idx}`,
+      sourceTag: `From Notes · ${finalTitle}`,
+      subject: typeof q.subject === 'string' && q.subject.trim() ? q.subject : finalSubject,
+    }));
+
+    if (formattedQuestions.length === 0) {
+      res.status(422).json({
+        error: 'Could not extract enough readable content from these notes to build a quiz. Please check image clarity or add more text.',
+      });
+      return;
+    }
+
+    res.json({
+      note: {
+        id: `note-${Date.now()}`,
+        title: finalTitle,
+        sourceType,
+        exam,
+        subject: finalSubject,
+        summary: (parsed.summary || 'Revision summary generated from your notes.').trim().slice(0, 2400),
+        keyPoints:
+          Array.isArray(parsed.keyPoints) && parsed.keyPoints.length > 0
+            ? parsed.keyPoints.slice(0, 8)
+            : ['Review your extracted notes summary and practice questions below.'],
+        extractedText: (parsed.extractedText || noteText || parsed.summary || finalTitle)
+          .trim()
+          .slice(0, 7500),
+        questions: formattedQuestions,
+      },
+    });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/notes-quiz/more', async (req, res) => {
+  try {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 140) : 'Study Notes';
+    const exam = typeof req.body?.exam === 'string' ? req.body.exam.trim().slice(0, 40) : 'JEE Main';
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 60) : 'General';
+    const extractedText =
+      typeof req.body?.extractedText === 'string' ? req.body.extractedText.trim().slice(0, 8000) : '';
+    const existingQuestions = Array.isArray(req.body?.existingQuestions)
+      ? req.body.existingQuestions.slice(0, 12).join(' | ')
+      : '';
+
+    if (!extractedText) {
+      res.status(400).json({ error: 'Note digest is required to generate more questions.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    const prompt = `Generate 5 brand new ${exam} (${subject}) MCQs strictly from the student's study notes below (${title}).
+Do NOT repeat these existing questions: ${existingQuestions || 'none'}.
+Set "sourceTag" on every question to "From Notes · ${title}" and "subject" to "${subject}".
+Provide exactly 4 options, 0-3 correctIndex, a subtle strategy hint, and a crisp 2-sentence explanation.
+
+Notes Content:
+"""
+${extractedText}
+"""`;
+
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are Clarify, generating fresh non-duplicate exam questions strictly grounded in the student notes provided.',
+          responseMimeType: 'application/json',
+          responseSchema: quizOnlySchema,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '[]').trim());
+    const stamped = Array.isArray(parsed)
+      ? parsed.map((q: Record<string, unknown>, idx: number) => ({
+          ...q,
+          id: `noteq-more-${Date.now()}-${idx}`,
+          sourceTag: `From Notes · ${title}`,
+          subject: typeof q.subject === 'string' && q.subject.trim() ? q.subject : subject,
+        }))
+      : [];
+
+    res.json({ questions: stamped });
   } catch (err) {
     const { status, message } = getErrorMessage(err);
     res.status(status).json({ error: message });

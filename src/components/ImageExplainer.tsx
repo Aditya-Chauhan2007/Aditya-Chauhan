@@ -1,5 +1,17 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Download, Eye, EyeOff, Maximize2, RotateCcw, ZoomIn, ZoomOut, Image as ImageIcon } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  Eye,
+  EyeOff,
+  FileImage,
+  LayoutGrid,
+  Loader2,
+  Maximize2,
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
+  Image as ImageIcon,
+} from 'lucide-react';
 import { ConceptBundle, DiagramNode } from '../types/concept';
 
 interface ImageExplainerProps {
@@ -45,9 +57,17 @@ export const ImageExplainer: React.FC<ImageExplainerProps> = ({ concept }) => {
   const [selectedNodeId, setSelectedNodeId] = useState<string>(diagram.nodes[0]?.id ?? '');
   const [showLabels, setShowLabels] = useState(true);
   const [zoom, setZoom] = useState(1);
-  const [viewMode, setViewMode] = useState<'diagram' | 'illustration'>('diagram');
+  const [viewMode, setViewMode] = useState<'diagram' | 'sheet' | 'illustration'>('diagram');
   const [imgError, setImgError] = useState(false);
+  const [isExportingPng, setIsExportingPng] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    setSelectedNodeId(diagram.nodes[0]?.id ?? '');
+    setImgError(false);
+    setZoom(1);
+    setViewMode('diagram');
+  }, [concept.id, diagram.nodes]);
 
   const selectedNode = useMemo(
     () => diagram.nodes.find((n) => n.id === selectedNodeId) ?? diagram.nodes[0],
@@ -67,6 +87,8 @@ export const ImageExplainer: React.FC<ImageExplainerProps> = ({ concept }) => {
     );
   }, [diagram.connections, selectedNode]);
 
+  const slug = topic.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
   const handleDownloadSvg = () => {
     if (!svgRef.current) return;
     const serializer = new XMLSerializer();
@@ -75,11 +97,239 @@ export const ImageExplainer: React.FC<ImageExplainerProps> = ({ concept }) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${topic.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-diagram.svg`;
+    a.download = `${slug}-diagram.svg`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPng = async () => {
+    if (!svgRef.current) return;
+    setIsExportingPng(true);
+    try {
+      const cloned = svgRef.current.cloneNode(true) as SVGSVGElement;
+      cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      cloned.setAttribute('width', '900');
+      cloned.setAttribute('height', '500');
+
+      const serializer = new XMLSerializer();
+      const svgString = serializer.serializeToString(cloned);
+      const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+      const svgUrl = URL.createObjectURL(svgBlob);
+
+      await new Promise<void>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const W = 1800;
+          const H = 1180;
+          canvas.width = W;
+          canvas.height = H;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(svgUrl);
+            reject(new Error('Canvas context unavailable'));
+            return;
+          }
+
+          // Clean editorial poster backdrop
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, W, H);
+
+          // Top header band
+          ctx.fillStyle = '#0F172A';
+          ctx.fillRect(0, 0, W, 130);
+
+          ctx.fillStyle = '#38BDF8';
+          ctx.font = '600 20px "IBM Plex Mono", monospace';
+          ctx.fillText(
+            `${(concept.subject || concept.category).toUpperCase()}  ·  ${concept.level.toUpperCase()}`,
+            56,
+            46
+          );
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '700 40px "Bricolage Grotesque", sans-serif';
+          ctx.fillText(topic.slice(0, 56), 56, 98);
+
+          // Core formula on right of header
+          if (concept.coreFormula) {
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#E2E8F0';
+            ctx.font = '500 22px "IBM Plex Mono", monospace';
+            ctx.fillText(concept.coreFormula.slice(0, 46), W - 56, 86);
+            ctx.textAlign = 'left';
+          }
+
+          // Diagram image centered
+          ctx.drawImage(img, 0, 140, 1800, 1000);
+
+          // Bottom legend note
+          ctx.fillStyle = '#F8FAFC';
+          ctx.fillRect(0, H - 48, W, 48);
+          ctx.fillStyle = '#475569';
+          ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText((diagram.legendNote || diagram.subtitle).slice(0, 110), 56, H - 17);
+
+          canvas.toBlob(
+            (pngBlob) => {
+              URL.revokeObjectURL(svgUrl);
+              if (!pngBlob) {
+                reject(new Error('PNG conversion failed'));
+                return;
+              }
+              const pngUrl = URL.createObjectURL(pngBlob);
+              const a = document.createElement('a');
+              a.href = pngUrl;
+              a.download = `${slug}-explainer.png`;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              URL.revokeObjectURL(pngUrl);
+              resolve();
+            },
+            'image/png',
+            1
+          );
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(svgUrl);
+          reject(new Error('Could not rasterize SVG'));
+        };
+        img.src = svgUrl;
+      });
+    } catch {
+      // Fall back to SVG download if canvas rasterization is blocked
+      handleDownloadSvg();
+    } finally {
+      setIsExportingPng(false);
+    }
+  };
+
+  const handleDownloadSheetPng = () => {
+    setIsExportingPng(true);
+    try {
+      const canvas = document.createElement('canvas');
+      const W = 1600;
+      const H = 1040;
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const drawWrapped = (text: string, x: number, y: number, maxW: number, lineH: number, maxLines: number) => {
+        const words = text.trim().split(/\s+/);
+        let line = '';
+        let row = 0;
+        for (const w of words) {
+          const test = line ? `${line} ${w}` : w;
+          if (ctx.measureText(test).width > maxW && line) {
+            ctx.fillText(line, x, y + row * lineH);
+            row++;
+            if (row >= maxLines) return;
+            line = w;
+          } else {
+            line = test;
+          }
+        }
+        if (line && row < maxLines) ctx.fillText(line, x, y + row * lineH);
+      };
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, W, 154);
+      ctx.fillStyle = '#38BDF8';
+      ctx.font = '600 20px "IBM Plex Mono", monospace';
+      ctx.fillText(`${(concept.subject || concept.category).toUpperCase()}  ·  ${concept.level.toUpperCase()}`, 56, 48);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 42px "Bricolage Grotesque", sans-serif';
+      ctx.fillText(topic.slice(0, 48), 56, 108);
+
+      if (concept.coreFormula) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '600 16px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(concept.coreFormulaLabel.slice(0, 32), W - 56, 54);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '600 24px "IBM Plex Mono", monospace';
+        ctx.fillText(concept.coreFormula.slice(0, 40), W - 56, 98);
+        ctx.textAlign = 'left';
+      }
+
+      concept.stages.slice(0, 4).forEach((stage, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const bx = 56 + col * 756;
+        const by = 194 + row * 250;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(bx, by, 732, 224);
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(bx, by, 732, 224);
+
+        ctx.fillStyle = '#0284C7';
+        ctx.font = '700 18px "IBM Plex Mono", monospace';
+        ctx.fillText(String(stage.stepNumber).padStart(2, '0'), bx + 26, by + 40);
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '700 24px "Bricolage Grotesque", sans-serif';
+        ctx.fillText(stage.title.slice(0, 38), bx + 66, by + 40);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = '400 19px "Plus Jakarta Sans", sans-serif';
+        drawWrapped(stage.summary, bx + 26, by + 82, 680, 27, 3);
+
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+        drawWrapped(`Key: ${stage.takeaway}`, bx + 26, by + 186, 680, 24, 1);
+      });
+
+      const footY = 710;
+      if (concept.shortcutMethod) {
+        ctx.fillStyle = '#F0F9FF';
+        ctx.fillRect(56, footY, 732, 240);
+        ctx.strokeStyle = '#BAE6FD';
+        ctx.strokeRect(56, footY, 732, 240);
+        ctx.fillStyle = '#075985';
+        ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('Speed Shortcut & Elimination', 82, footY + 42);
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '400 20px "Plus Jakarta Sans", sans-serif';
+        drawWrapped(concept.shortcutMethod, 82, footY + 84, 680, 30, 4);
+      }
+      if (concept.commonTrap) {
+        ctx.fillStyle = '#FEF2F2';
+        ctx.fillRect(812, footY, 732, 240);
+        ctx.strokeStyle = '#FECACA';
+        ctx.strokeRect(812, footY, 732, 240);
+        ctx.fillStyle = '#991B1B';
+        ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('Common Exam Trap', 838, footY + 42);
+        ctx.fillStyle = '#450A0A';
+        ctx.font = '400 20px "Plus Jakarta Sans", sans-serif';
+        drawWrapped(concept.commonTrap, 838, footY + 84, 680, 30, 4);
+      }
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '500 18px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`Clarify Visual Revision Sheet · ${topic}`, 56, H - 30);
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${slug}-revision-sheet.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 'image/png', 1);
+    } finally {
+      setIsExportingPng(false);
+    }
   };
 
   return (
@@ -91,19 +341,31 @@ export const ImageExplainer: React.FC<ImageExplainerProps> = ({ concept }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {heroImage && (
-            <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setViewMode('diagram')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  viewMode === 'diagram'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Interactive Diagram
-              </button>
+          <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('diagram')}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'diagram'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Interactive Diagram
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('sheet')}
+              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'sheet'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Visual Sheet</span>
+            </button>
+            {heroImage && (
               <button
                 type="button"
                 onClick={() => setViewMode('illustration')}
@@ -115,8 +377,8 @@ export const ImageExplainer: React.FC<ImageExplainerProps> = ({ concept }) => {
               >
                 Concept Artwork
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
           {viewMode === 'diagram' && (
             <>
@@ -161,20 +423,112 @@ export const ImageExplainer: React.FC<ImageExplainerProps> = ({ concept }) => {
 
               <button
                 type="button"
+                onClick={handleDownloadPng}
+                disabled={isExportingPng}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isExportingPng ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileImage className="h-3.5 w-3.5" />
+                )}
+                <span>{isExportingPng ? 'Saving PNG…' : 'Download PNG'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleDownloadSvg}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Download SVG</span>
+                <span>SVG</span>
               </button>
             </>
+          )}
+
+          {viewMode === 'sheet' && (
+            <button
+              type="button"
+              onClick={handleDownloadSheetPng}
+              disabled={isExportingPng}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {isExportingPng ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileImage className="h-3.5 w-3.5" />
+              )}
+              <span>Save Sheet PNG</span>
+            </button>
           )}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
-          {viewMode === 'illustration' && heroImage ? (
+          {viewMode === 'sheet' ? (
+            <div className="bg-white p-6 sm:p-8 space-y-6">
+              <div className="rounded-xl bg-slate-900 px-6 py-5 text-white flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <p className="font-mono text-xs text-sky-300 uppercase">
+                    {concept.subject || concept.category} · {concept.level}
+                  </p>
+                  <h3 className="font-display text-2xl font-bold tracking-tight">{topic}</h3>
+                </div>
+                <div className="rounded-lg bg-slate-800 px-4 py-2.5 border border-slate-700">
+                  <p className="text-[11px] font-medium text-slate-400">{concept.coreFormulaLabel}</p>
+                  <p className="font-mono text-sm font-semibold text-white">{concept.coreFormula}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {concept.stages.map((stage) => (
+                  <div
+                    key={stage.stepNumber}
+                    className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-1.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-sky-700 tabular-nums">
+                        {String(stage.stepNumber).padStart(2, '0')}
+                      </span>
+                      <h4 className="font-display text-sm font-semibold text-slate-900">
+                        {stage.title}
+                      </h4>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-600">{stage.summary}</p>
+                    <p className="text-xs font-medium text-slate-900 pt-0.5">{stage.takeaway}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {concept.shortcutMethod && (
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-4 space-y-1">
+                    <p className="text-xs font-semibold text-sky-800">Speed Shortcut</p>
+                    <p className="text-xs leading-relaxed text-slate-800">{concept.shortcutMethod}</p>
+                  </div>
+                )}
+                {concept.commonTrap && (
+                  <div className="rounded-lg border border-red-200 bg-red-50/70 p-4 space-y-1">
+                    <p className="text-xs font-semibold text-red-800">Trap to Avoid</p>
+                    <p className="text-xs leading-relaxed text-red-950">{concept.commonTrap}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t border-slate-200 pt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+                <span>Visual Revision Sheet · {diagram.nodes.length} mapped components</span>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('diagram')}
+                  className="inline-flex items-center gap-1 font-medium text-sky-700 hover:text-sky-800"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span>Open Interactive Vector Map</span>
+                </button>
+              </div>
+            </div>
+          ) : viewMode === 'illustration' && heroImage ? (
             <div className="relative bg-slate-50">
               {!imgError ? (
                 <img

@@ -3,7 +3,7 @@ import { ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
 import { WorkspaceTab } from '../types/concept';
 
 interface NavbarProps {
-  activeView: 'home' | 'workspace' | 'papers';
+  activeView: 'home' | 'workspace' | 'papers' | 'notes' | 'progress';
   activeTab: WorkspaceTab;
   userDisplayName: string | null;
   userEmail: string | null;
@@ -12,6 +12,8 @@ interface NavbarProps {
   onNavigateHome: () => void;
   onQuickJumpTab: (tab: WorkspaceTab) => void;
   onOpenPapers: () => void;
+  onOpenNotes: () => void;
+  onOpenProgress: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
 }
@@ -26,6 +28,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onNavigateHome,
   onQuickJumpTab,
   onOpenPapers,
+  onOpenNotes,
+  onOpenProgress,
   onOpenAuth,
   onSignOut,
 }) => {
@@ -61,25 +65,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onQuickJumpTab('image')}
+            onClick={onOpenNotes}
             className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 ${
-              activeView === 'workspace' && activeTab === 'image'
+              activeView === 'notes'
                 ? 'border-sky-600 text-slate-900'
                 : 'border-transparent hover:text-slate-900 hover:border-slate-300'
             }`}
           >
-            Image Explainer
-          </button>
-          <button
-            type="button"
-            onClick={() => onQuickJumpTab('video')}
-            className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 ${
-              activeView === 'workspace' && activeTab === 'video'
-                ? 'border-sky-600 text-slate-900'
-                : 'border-transparent hover:text-slate-900 hover:border-slate-300'
-            }`}
-          >
-            AI Video
+            Notes Quiz
           </button>
           <button
             type="button"
@@ -102,6 +95,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             Past Papers
+          </button>
+          <button
+            type="button"
+            onClick={onOpenProgress}
+            className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 ${
+              activeView === 'progress'
+                ? 'border-sky-600 text-slate-900'
+                : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+            }`}
+          >
+            Progress
           </button>
         </nav>
 
@@ -133,6 +137,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                       {savedCount}
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenProgress();
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white hover:bg-slate-800 transition-colors"
+                  >
+                    <span>View Study Progress</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

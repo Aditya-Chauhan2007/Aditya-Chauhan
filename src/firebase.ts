@@ -29,7 +29,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { CompetitionTrack, ConceptBundle, PracticeQuestion, StudyLevel } from './types/concept';
+import {
+  CompetitionTrack,
+  ConceptBundle,
+  NoteSourceType,
+  PracticeQuestion,
+  StudyLevel,
+  StudyNoteBundle,
+} from './types/concept';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -128,6 +135,11 @@ export interface PyqAttemptRecord {
   total: number;
   elapsedSec: number;
   createdAtMs?: number;
+}
+
+export interface SavedStudyNoteRecord extends StudyNoteBundle {
+  ownerUid: string;
+  updatedAtMs?: number;
 }
 
 function clampStr(val: string | undefined, fallback: string, maxLen: number): string {
@@ -534,3 +546,128 @@ export function subscribeUserPyqAttempts(
     }
   );
 }
+
+export async function saveStudyNote(
+  uid: string,
+  note: Omit<StudyNoteBundle, 'id'>
+): Promise<SavedStudyNoteRecord> {
+  const noteId = `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const notePath = `users/${uid}/studyNotes/${noteId}`;
+  try {
+    const validExams: CompetitionTrack[] = [
+      'JEE Main',
+      'NEET',
+      'UPSC CSE',
+      'GATE',
+      'SSC / Banking',
+      'Olympiad',
+    ];
+    const validSourceTypes: NoteSourceType[] = ['text', 'photo', 'pdf'];
+    const exam: CompetitionTrack = validExams.includes(note.exam) ? note.exam : 'JEE Main';
+    const sourceType: NoteSourceType = validSourceTypes.includes(note.sourceType)
+      ? note.sourceType
+      : 'text';
+
+    const cleanKeyPoints = (note.keyPoints ?? [])
+      .map((k) => clampStr(k, '', 300))
+      .filter((k) => k.length > 0)
+      .slice(0, 12);
+    if (cleanKeyPoints.length === 0) {
+      cleanKeyPoints.push('Key concept extracted from your uploaded notes.');
+    }
+
+    const cleanQuestions = (note.questions ?? []).slice(0, 30);
+
+    const sanitized = {
+      id: noteId,
+      ownerUid: uid,
+      title: clampStr(note.title, 'Study Notes', 140),
+      sourceType,
+      exam,
+      subject: clampStr(note.subject, 'All Subjects', 60),
+      summary: clampStr(note.summary, 'Summary generated from your notes.', 2400),
+      keyPoints: cleanKeyPoints,
+      extractedText: clampStr(note.extractedText, note.summary || 'Uploaded study notes.', 8000),
+      questions: cleanQuestions,
+    };
+
+    await setDoc(doc(db, 'users', uid, 'studyNotes', noteId), {
+      ...sanitized,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ...sanitized,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, notePath);
+  }
+}
+
+export async function updateStudyNoteQuestions(
+  uid: string,
+  noteId: string,
+  questions: PracticeQuestion[]
+): Promise<void> {
+  const notePath = `users/${uid}/studyNotes/${noteId}`;
+  try {
+    const noteRef = doc(db, 'users', uid, 'studyNotes', noteId);
+    const snap = await getDoc(noteRef);
+    if (!snap.exists()) return;
+    await updateDoc(noteRef, {
+      questions: questions.slice(0, 30),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, notePath);
+  }
+}
+
+export async function deleteStudyNote(uid: string, noteId: string): Promise<void> {
+  const notePath = `users/${uid}/studyNotes/${noteId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'studyNotes', noteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, notePath);
+  }
+}
+
+export function subscribeUserStudyNotes(
+  uid: string,
+  onNotes: (notes: SavedStudyNoteRecord[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/studyNotes`;
+  const q = query(
+    collection(db, 'users', uid, 'studyNotes'),
+    where('ownerUid', '==', uid),
+    limit(25)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: SavedStudyNoteRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const updatedAt = data.updatedAt as Timestamp | undefined;
+        return {
+          ...(data as unknown as SavedStudyNoteRecord),
+          id: d.id,
+          updatedAtMs: updatedAt?.toMillis ? updatedAt.toMillis() : 0,
+        };
+      });
+      items.sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+      onNotes(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+

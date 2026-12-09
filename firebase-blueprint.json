@@ -317,6 +317,93 @@
         "elapsedSec",
         "createdAt"
       ]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Student-uploaded study notes (written text, photo digest, or PDF digest) with generated summary and quiz questions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the study note.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning student.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Concise title for the note set.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Original input format provided by the student.",
+          "enum": ["text", "photo", "pdf"]
+        },
+        "exam": {
+          "type": "string",
+          "description": "Target competitive exam track.",
+          "enum": ["JEE Main", "NEET", "UPSC CSE", "GATE", "SSC / Banking", "Olympiad"]
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject classification for the note.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "description": "Synthesized revision summary of the notes.",
+          "minLength": 1,
+          "maxLength": 2400
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "High-yield bullet takeaways extracted from the notes."
+        },
+        "extractedText": {
+          "type": "string",
+          "description": "Clean text digest extracted from the written text, photo, or PDF.",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "questions": {
+          "type": "array",
+          "description": "Multiple-choice questions generated from the notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "sourceType",
+        "exam",
+        "subject",
+        "summary",
+        "keyPoints",
+        "extractedText",
+        "questions",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -331,6 +418,10 @@
     "/users/{userId}/pyqAttempts/{attemptId}": {
       "schema": { "$ref": "#/entities/PyqAttempt" },
       "description": "Saved previous year paper quiz scores owned by the parent user."
+    },
+    "/users/{userId}/studyNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "Saved student note digests and generated note quizzes owned by the parent user."
     }
   }
 }

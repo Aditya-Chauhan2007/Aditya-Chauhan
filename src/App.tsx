@@ -5,38 +5,51 @@ import { Navbar } from './components/Navbar';
 import { HomePage } from './components/HomePage';
 import { ConceptWorkspace } from './components/ConceptWorkspace';
 import { PreviousYearPapers } from './components/PreviousYearPapers';
+import { NotesStudio } from './components/NotesStudio';
+import { ProgressDashboard } from './components/ProgressDashboard';
 import { QuestionPractice } from './components/QuestionPractice';
 import { AuthModal } from './components/AuthModal';
 import { FEATURED_TOPICS } from './data/featuredTopics';
 import {
   ConceptBundle,
   normalizeExamTrack,
+  NoteSourceType,
   PracticeQuestion,
   PreviousYearPaper,
   StudyLevel,
+  StudyNoteBundle,
   WorkspaceTab,
 } from './types/concept';
 import {
   auth,
   deletePyqAttempt,
   deleteSavedTopic,
+  deleteStudyNote,
   ensureUserProfile,
   PyqAttemptRecord,
+  SavedStudyNoteRecord,
   SavedTopicRecord,
   savePyqAttempt,
   saveSearchedTopic,
+  saveStudyNote,
   signOutUser,
   subscribeUserPyqAttempts,
+  subscribeUserStudyNotes,
   subscribeUserTopics,
   updateSavedTopicQuestions,
+  updateStudyNoteQuestions,
   updateUserPreferredLevel,
   UserProfileDoc,
 } from './firebase';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<'home' | 'workspace' | 'papers'>('home');
+  const [activeView, setActiveView] = useState<
+    'home' | 'workspace' | 'papers' | 'notes' | 'progress'
+  >('home');
   const [activeConcept, setActiveConcept] = useState<ConceptBundle>(FEATURED_TOPICS[0]);
   const [activePaper, setActivePaper] = useState<PreviousYearPaper | null>(null);
+  const [activeNote, setActiveNote] = useState<StudyNoteBundle | null>(null);
+  const [noteSourceType, setNoteSourceType] = useState<NoteSourceType>('text');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -48,12 +61,14 @@ export default function App() {
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [savedTopics, setSavedTopics] = useState<SavedTopicRecord[]>([]);
   const [pyqAttempts, setPyqAttempts] = useState<PyqAttemptRecord[]>([]);
+  const [savedNotes, setSavedNotes] = useState<SavedStudyNoteRecord[]>([]);
   const [preferredLevel, setPreferredLevel] = useState<StudyLevel>('JEE Main');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingSearch, setPendingSearch] = useState<{
     topic: string;
     level: StudyLevel;
     subject?: string;
+    targetTab?: WorkspaceTab;
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -80,6 +95,7 @@ export default function App() {
         setUserProfile(null);
         setSavedTopics([]);
         setPyqAttempts([]);
+        setSavedNotes([]);
         setVerifiedUid(null);
       }
     });
@@ -92,6 +108,7 @@ export default function App() {
     if (!authReady || !verifiedUid) {
       setSavedTopics([]);
       setPyqAttempts([]);
+      setSavedNotes([]);
       return;
     }
 
@@ -115,16 +132,33 @@ export default function App() {
       }
     );
 
+    const unsubscribeNotes = subscribeUserStudyNotes(
+      verifiedUid,
+      (notes) => {
+        setSavedNotes(notes);
+      },
+      (err) => {
+        console.error('Study notes listener error:', err.message);
+      }
+    );
+
     return () => {
       unsubscribeTopics();
       unsubscribeAttempts();
+      unsubscribeNotes();
     };
   }, [authReady, verifiedUid]);
 
   const executeTopicSearch = useCallback(
-    async (topic: string, level: StudyLevel, activeUser: User | null, subject?: string) => {
+    async (
+      topic: string,
+      level: StudyLevel,
+      activeUser: User | null,
+      subject?: string,
+      targetTab: WorkspaceTab = 'overview'
+    ) => {
       if (!activeUser || !activeUser.emailVerified) {
-        setPendingSearch({ topic, level, subject });
+        setPendingSearch({ topic, level, subject, targetTab });
         setAuthModalOpen(true);
         return;
       }
@@ -144,7 +178,7 @@ export default function App() {
       );
       if (existingSaved) {
         setActiveConcept(existingSaved);
-        setActiveTab('overview');
+        setActiveTab(targetTab);
         setActiveView('workspace');
         setIsSearching(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -179,7 +213,7 @@ export default function App() {
 
         // Show workspace immediately without waiting on Firestore persistence
         setActiveConcept(bundle);
-        setActiveTab('overview');
+        setActiveTab(targetTab);
         setActiveView('workspace');
         setIsSearching(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -212,13 +246,18 @@ export default function App() {
     [savedTopics, userProfile]
   );
 
-  const handleSearchTopic = async (topic: string, level: StudyLevel, subject?: string) => {
-    await executeTopicSearch(topic, level, currentUser, subject);
+  const handleSearchTopic = async (
+    topic: string,
+    level: StudyLevel,
+    subject?: string,
+    targetTab: WorkspaceTab = 'overview'
+  ) => {
+    await executeTopicSearch(topic, level, currentUser, subject, targetTab);
   };
 
-  const handleOpenAuth = (pendingTopic?: string) => {
+  const handleOpenAuth = (pendingTopic?: string, targetTab: WorkspaceTab = 'overview') => {
     if (pendingTopic) {
-      setPendingSearch({ topic: pendingTopic, level: preferredLevel });
+      setPendingSearch({ topic: pendingTopic, level: preferredLevel, targetTab });
     }
     setAuthModalOpen(true);
   };
@@ -242,7 +281,13 @@ export default function App() {
       if (pendingSearch) {
         const queued = pendingSearch;
         setPendingSearch(null);
-        await executeTopicSearch(queued.topic, queued.level, verifiedUser, queued.subject);
+        await executeTopicSearch(
+          queued.topic,
+          queued.level,
+          verifiedUser,
+          queued.subject,
+          queued.targetTab ?? 'overview'
+        );
       }
     }
   };
@@ -268,6 +313,7 @@ export default function App() {
   const handleNavigateHome = () => {
     setActiveView('home');
     setActivePaper(null);
+    setActiveNote(null);
     setSearchError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -275,19 +321,39 @@ export default function App() {
   const handleQuickJumpTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
     setActivePaper(null);
+    setActiveNote(null);
     setActiveView('workspace');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenPapers = () => {
     setActivePaper(null);
+    setActiveNote(null);
     setActiveView('papers');
+    setSearchError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenNotes = (sourceType: NoteSourceType = 'text', note?: StudyNoteBundle) => {
+    setActivePaper(null);
+    setNoteSourceType(sourceType);
+    setActiveNote(note ?? null);
+    setActiveView('notes');
+    setSearchError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenProgress = () => {
+    setActivePaper(null);
+    setActiveNote(null);
+    setActiveView('progress');
     setSearchError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSolvePaper = (paper: PreviousYearPaper) => {
     setActivePaper(paper);
+    setActiveNote(null);
     setActiveView('papers');
     setSearchError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -296,6 +362,7 @@ export default function App() {
   const handleOpenFeatured = (bundle: ConceptBundle, tab: WorkspaceTab = 'overview') => {
     setActiveConcept(bundle);
     setActivePaper(null);
+    setActiveNote(null);
     setActiveTab(tab);
     setActiveView('workspace');
     setSearchError(null);
@@ -334,6 +401,41 @@ export default function App() {
     await deleteSavedTopic(currentUser.uid, topicId);
   };
 
+  const handleSaveStudyNote = async (
+    note: Omit<StudyNoteBundle, 'id'>
+  ): Promise<SavedStudyNoteRecord | null> => {
+    if (!currentUser || !currentUser.emailVerified) return null;
+    return saveStudyNote(currentUser.uid, note);
+  };
+
+  const handleDeleteStudyNote = async (noteId: string) => {
+    if (!currentUser || !currentUser.emailVerified) return;
+    await deleteStudyNote(currentUser.uid, noteId);
+    if (activeNote?.id === noteId) {
+      setActiveNote(null);
+    }
+  };
+
+  const handleAppendNoteQuestions = async (newQuestions: PracticeQuestion[]) => {
+    if (!activeNote) return;
+    const updatedQuestions = [...activeNote.questions, ...newQuestions].slice(0, 30);
+    setActiveNote((prev) =>
+      prev
+        ? {
+            ...prev,
+            questions: updatedQuestions,
+          }
+        : null
+    );
+    if (currentUser && currentUser.emailVerified && savedNotes.some((n) => n.id === activeNote.id)) {
+      try {
+        await updateStudyNoteQuestions(currentUser.uid, activeNote.id, updatedQuestions);
+      } catch (err) {
+        console.error('Could not sync extra note questions to Firestore:', err);
+      }
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
       <Navbar
@@ -348,6 +450,8 @@ export default function App() {
         onNavigateHome={handleNavigateHome}
         onQuickJumpTab={handleQuickJumpTab}
         onOpenPapers={handleOpenPapers}
+        onOpenNotes={() => handleOpenNotes('text')}
+        onOpenProgress={handleOpenProgress}
         onOpenAuth={() => handleOpenAuth()}
         onSignOut={handleSignOut}
       />
@@ -364,11 +468,44 @@ export default function App() {
             onSearchTopic={handleSearchTopic}
             onOpenFeatured={handleOpenFeatured}
             onOpenPapers={handleOpenPapers}
+            onOpenNotes={handleOpenNotes}
+            onOpenProgress={handleOpenProgress}
             onSolvePaper={handleSolvePaper}
             onDeleteSavedTopic={handleDeleteSavedTopic}
             isSearching={isSearching}
             searchError={searchError}
             savedTopics={savedTopics}
+            savedNotes={savedNotes}
+            pyqAttempts={pyqAttempts}
+          />
+        ) : activeView === 'progress' ? (
+          <ProgressDashboard
+            isAuthenticated={isVerifiedUser}
+            savedTopics={savedTopics}
+            savedNotes={savedNotes}
+            attempts={pyqAttempts}
+            onBackHome={handleNavigateHome}
+            onOpenAuth={() => handleOpenAuth()}
+            onOpenTopic={(topic) => handleOpenFeatured(topic, 'overview')}
+            onOpenNote={(note) => handleOpenNotes(note.sourceType, note)}
+            onOpenPapers={handleOpenPapers}
+            onOpenNotesStudio={() => handleOpenNotes('text')}
+            onDeleteAttempt={handleDeletePyqAttempt}
+          />
+        ) : activeView === 'notes' ? (
+          <NotesStudio
+            initialExam={normalizeExamTrack(preferredLevel)}
+            initialSourceType={noteSourceType}
+            activeNote={activeNote}
+            savedNotes={savedNotes}
+            isAuthenticated={isVerifiedUser}
+            onSelectNote={setActiveNote}
+            onSaveNote={handleSaveStudyNote}
+            onDeleteNote={handleDeleteStudyNote}
+            onAppendNoteQuestions={handleAppendNoteQuestions}
+            onSavePyqAttempt={handleSavePyqAttempt}
+            onBackHome={handleNavigateHome}
+            onOpenAuth={() => handleOpenAuth()}
           />
         ) : activeView === 'papers' ? (
           activePaper ? (
@@ -447,13 +584,20 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-4 px-4 py-6 sm:px-6 text-xs text-slate-500">
           <p>Clarify · Interactive AI Concept Explainer</p>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-5">
             <button
               type="button"
               onClick={handleNavigateHome}
               className="hover:text-slate-900 transition-colors"
             >
               Home
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenNotes('text')}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Notes Quiz
             </button>
             <button
               type="button"
@@ -482,6 +626,13 @@ export default function App() {
               className="hover:text-slate-900 transition-colors"
             >
               Past Papers
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenProgress}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Progress
             </button>
           </div>
         </div>

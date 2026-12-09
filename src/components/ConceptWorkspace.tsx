@@ -19,10 +19,15 @@ interface ConceptWorkspaceProps {
   concept: ConceptBundle;
   activeTab: WorkspaceTab;
   isAuthenticated: boolean;
-  onOpenAuth: (pendingTopic?: string) => void;
+  onOpenAuth: (pendingTopic?: string, targetTab?: WorkspaceTab) => void;
   onChangeTab: (tab: WorkspaceTab) => void;
   onBackHome: () => void;
-  onSearchTopic: (topic: string, level: StudyLevel, subject?: string) => Promise<void>;
+  onSearchTopic: (
+    topic: string,
+    level: StudyLevel,
+    subject?: string,
+    targetTab?: WorkspaceTab
+  ) => Promise<void>;
   isSearching: boolean;
   searchError: string | null;
   onAppendQuestions: (newQuestions: PracticeQuestion[]) => void;
@@ -53,10 +58,10 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
     const trimmed = quickQuery.trim();
     if (!trimmed || isSearching) return;
     if (!isAuthenticated) {
-      onOpenAuth(trimmed);
+      onOpenAuth(trimmed, activeTab);
       return;
     }
-    await onSearchTopic(trimmed, concept.level, concept.subject);
+    await onSearchTopic(trimmed, concept.level, concept.subject, activeTab);
     setQuickQuery('');
   };
 
@@ -84,7 +89,13 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
                 type="text"
                 value={quickQuery}
                 onChange={(e) => setQuickQuery(e.target.value)}
-                placeholder="Search another topic…"
+                placeholder={
+                  activeTab === 'image'
+                    ? 'Search another topic in image format…'
+                    : activeTab === 'video'
+                      ? 'Search another topic in video format…'
+                      : 'Search another topic…'
+                }
                 aria-label="Search another topic"
                 className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none min-h-[40px]"
               />
@@ -94,7 +105,17 @@ export const ConceptWorkspace: React.FC<ConceptWorkspaceProps> = ({
               disabled={isSearching || !quickQuery.trim()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
             >
-              {isSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : <span>Explain</span>}
+              {isSearching ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <span>
+                  {activeTab === 'image'
+                    ? 'Explain Image'
+                    : activeTab === 'video'
+                      ? 'Explain Video'
+                      : 'Explain'}
+                </span>
+              )}
             </button>
           </form>
         </div>

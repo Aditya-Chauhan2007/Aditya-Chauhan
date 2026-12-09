@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkCheck,
   CheckCircle2,
@@ -20,6 +20,7 @@ import {
   PracticeQuestion,
   PreviousYearPaper,
   PYQ_YEARS,
+  StudyNoteBundle,
 } from '../types/concept';
 import { CURATED_PYQ_PAPERS } from '../data/previousYearPapers';
 import { PyqAttemptRecord } from '../firebase';
@@ -27,8 +28,10 @@ import { PyqAttemptRecord } from '../firebase';
 interface QuestionPracticeProps {
   concept: ConceptBundle;
   activePaper?: PreviousYearPaper | null;
+  activeNote?: StudyNoteBundle | null;
   isAuthenticated?: boolean;
   onAppendQuestions: (newQuestions: PracticeQuestion[]) => void;
+  onAppendNoteQuestions?: (newQuestions: PracticeQuestion[]) => void;
   onSavePyqAttempt?: (
     attempt: Omit<PyqAttemptRecord, 'id' | 'ownerUid' | 'createdAtMs'>
   ) => Promise<void>;
@@ -40,7 +43,7 @@ type DifficultyFilter = 'All' | PracticeQuestion['difficulty'];
 type MarkingMode = 'negative' | 'upsc' | 'standard';
 
 interface QuizScope {
-  mode: 'topic' | 'subject' | 'pyq';
+  mode: 'topic' | 'subject' | 'pyq' | 'notes';
   exam: CompetitionTrack;
   subject: string;
   year: string;
@@ -84,16 +87,24 @@ function resolveInitialSubject(concept: ConceptBundle, exam: CompetitionTrack): 
 export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
   concept,
   activePaper = null,
+  activeNote = null,
   isAuthenticated = false,
   onAppendQuestions,
+  onAppendNoteQuestions,
   onSavePyqAttempt,
   onOpenPapers,
   onOpenAuth,
 }) => {
-  const initialExam = activePaper ? activePaper.exam : normalizeExamTrack(concept.level);
+  const initialExam = activePaper
+    ? activePaper.exam
+    : activeNote
+      ? activeNote.exam
+      : normalizeExamTrack(concept.level);
   const initialSubject = activePaper
     ? activePaper.subject
-    : resolveInitialSubject(concept, initialExam);
+    : activeNote
+      ? activeNote.subject
+      : resolveInitialSubject(concept, initialExam);
   const initialYear = activePaper ? activePaper.year : 'Topic Drill';
 
   const [filter, setFilter] = useState<DifficultyFilter>('All');
@@ -101,17 +112,19 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
   const [quizSubject, setQuizSubject] = useState<string>(initialSubject);
   const [quizYear, setQuizYear] = useState<string>(initialYear);
   const [activeScope, setActiveScope] = useState<QuizScope>({
-    mode: activePaper ? 'pyq' : 'topic',
+    mode: activePaper ? 'pyq' : activeNote ? 'notes' : 'topic',
     exam: initialExam,
     subject: initialSubject,
     year: initialYear,
-    title: activePaper ? activePaper.title : concept.topic,
+    title: activePaper ? activePaper.title : activeNote ? activeNote.title : concept.topic,
   });
   const [customQuestions, setCustomQuestions] = useState<PracticeQuestion[] | null>(
     activePaper ? activePaper.questions : null
   );
   const [markingMode, setMarkingMode] = useState<MarkingMode>(() =>
-    defaultMarkingForLevel(activePaper ? activePaper.exam : concept.level)
+    defaultMarkingForLevel(
+      activePaper ? activePaper.exam : activeNote ? activeNote.exam : concept.level
+    )
   );
   const [selectedOptions, setSelectedOptions] = useState<Record<string, number>>({});
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
@@ -121,6 +134,7 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
   const [isSavingScore, setIsSavingScore] = useState(false);
   const [scoreSaved, setScoreSaved] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
+  const autoSavedRef = useRef(false);
 
   // Competition Drill Stopwatch
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -133,39 +147,51 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
 
   const markingLabels = getMarkingLabels(markingMode);
   const availableSubjects = EXAM_SUBJECTS[quizExam];
-  const activeQuestions = customQuestions ?? concept.questions;
+  const activeQuestions =
+    customQuestions ?? (activeNote ? activeNote.questions : concept.questions);
   const scopeChanged =
     quizExam !== activeScope.exam ||
     quizSubject !== activeScope.subject ||
     quizYear !== activeScope.year;
 
-  // Reset drill state when switching concepts or activePaper
+  // Reset drill state when switching concepts, activePaper, or activeNote id
   useEffect(() => {
-    const nextExam = activePaper ? activePaper.exam : normalizeExamTrack(concept.level);
+    const nextExam = activePaper
+      ? activePaper.exam
+      : activeNote
+        ? activeNote.exam
+        : normalizeExamTrack(concept.level);
     const nextSubject = activePaper
       ? activePaper.subject
-      : resolveInitialSubject(concept, nextExam);
+      : activeNote
+        ? activeNote.subject
+        : resolveInitialSubject(concept, nextExam);
     const nextYear = activePaper ? activePaper.year : 'Topic Drill';
 
     setQuizExam(nextExam);
     setQuizSubject(nextSubject);
     setQuizYear(nextYear);
     setActiveScope({
-      mode: activePaper ? 'pyq' : 'topic',
+      mode: activePaper ? 'pyq' : activeNote ? 'notes' : 'topic',
       exam: nextExam,
       subject: nextSubject,
       year: nextYear,
-      title: activePaper ? activePaper.title : concept.topic,
+      title: activePaper ? activePaper.title : activeNote ? activeNote.title : concept.topic,
     });
     setCustomQuestions(activePaper ? activePaper.questions : null);
     setFilter('All');
-    setMarkingMode(defaultMarkingForLevel(activePaper ? activePaper.exam : concept.level));
+    setMarkingMode(
+      defaultMarkingForLevel(
+        activePaper ? activePaper.exam : activeNote ? activeNote.exam : concept.level
+      )
+    );
     setSelectedOptions({});
     setCheckedIds({});
     setRevealedHints({});
     setElapsedSec(0);
     setTimerRunning(true);
     setScoreSaved(false);
+    autoSavedRef.current = false;
     setFollowUpAnswer(null);
     setQuizError(null);
   }, [
@@ -174,7 +200,8 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
     concept.topic,
     concept.category,
     concept.subject,
-    activePaper,
+    activePaper?.id,
+    activeNote?.id,
   ]);
 
   useEffect(() => {
@@ -251,18 +278,72 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
     };
   }, [activeQuestions, checkedIds, selectedOptions, markingMode, elapsedSec]);
 
-  // Stop timer once all questions are answered
+  // Stop timer once all questions are answered, and auto-save to Progress when signed in
   useEffect(() => {
     if (stats.total > 0 && stats.answered === stats.total) {
       setTimerRunning(false);
+      if (
+        isAuthenticated &&
+        onSavePyqAttempt &&
+        !scoreSaved &&
+        !autoSavedRef.current &&
+        !isSavingScore
+      ) {
+        autoSavedRef.current = true;
+        setIsSavingScore(true);
+        void onSavePyqAttempt({
+          paperTitle: activeScope.title,
+          exam: activeScope.exam,
+          subject: activeScope.subject,
+          year:
+            activeScope.mode === 'pyq'
+              ? activeScope.year
+              : activeScope.mode === 'notes'
+                ? 'Notes Quiz'
+                : 'Practice',
+          score: stats.examScore,
+          maxScore: stats.maxScore,
+          correct: stats.correct,
+          wrong: stats.wrong,
+          total: stats.total,
+          elapsedSec,
+        })
+          .then(() => {
+            setScoreSaved(true);
+          })
+          .catch((err) => {
+            console.error('Auto-save progress error:', err);
+          })
+          .finally(() => {
+            setIsSavingScore(false);
+          });
+      }
     }
-  }, [stats.answered, stats.total]);
+  }, [
+    stats.answered,
+    stats.total,
+    stats.examScore,
+    stats.maxScore,
+    stats.correct,
+    stats.wrong,
+    elapsedSec,
+    isAuthenticated,
+    onSavePyqAttempt,
+    scoreSaved,
+    isSavingScore,
+    activeScope.title,
+    activeScope.exam,
+    activeScope.subject,
+    activeScope.mode,
+    activeScope.year,
+  ]);
 
   const handleSelectOption = (questionId: string, optionIdx: number) => {
     if (checkedIds[questionId]) return;
     setSelectedOptions((prev) => ({ ...prev, [questionId]: optionIdx }));
     setCheckedIds((prev) => ({ ...prev, [questionId]: true }));
     setScoreSaved(false);
+    autoSavedRef.current = false;
   };
 
   const handleResetQuiz = () => {
@@ -272,6 +353,7 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
     setElapsedSec(0);
     setTimerRunning(true);
     setScoreSaved(false);
+    autoSavedRef.current = false;
   };
 
   const handleQuizExamChange = (nextExam: CompetitionTrack) => {
@@ -378,20 +460,24 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
   };
 
   const handleBackToTopicQuiz = () => {
-    const initialExamVal = normalizeExamTrack(concept.level);
-    const initialSubjectVal = resolveInitialSubject(concept, initialExamVal);
+    const initialExamVal = activeNote
+      ? activeNote.exam
+      : normalizeExamTrack(concept.level);
+    const initialSubjectVal = activeNote
+      ? activeNote.subject
+      : resolveInitialSubject(concept, initialExamVal);
     setCustomQuestions(null);
     setQuizExam(initialExamVal);
     setQuizSubject(initialSubjectVal);
     setQuizYear('Topic Drill');
     setActiveScope({
-      mode: 'topic',
+      mode: activeNote ? 'notes' : 'topic',
       exam: initialExamVal,
       subject: initialSubjectVal,
       year: 'Topic Drill',
-      title: concept.topic,
+      title: activeNote ? activeNote.title : concept.topic,
     });
-    setMarkingMode(defaultMarkingForLevel(concept.level));
+    setMarkingMode(defaultMarkingForLevel(activeNote ? activeNote.exam : concept.level));
     setFilter('All');
     setSelectedOptions({});
     setCheckedIds({});
@@ -405,22 +491,35 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
     setIsGeneratingMore(true);
     setQuizError(null);
     try {
+      const isNotes = activeScope.mode === 'notes' && Boolean(activeNote);
       const isPyq = activeScope.mode === 'pyq';
-      const endpoint = isPyq ? '/api/pyq' : '/api/practice';
-      const bodyPayload = isPyq
+      const endpoint = isNotes
+        ? '/api/notes-quiz/more'
+        : isPyq
+          ? '/api/pyq'
+          : '/api/practice';
+      const bodyPayload = isNotes && activeNote
         ? {
-            exam: activeScope.exam,
-            subject: activeScope.subject,
-            year: activeScope.year,
+            title: activeNote.title,
+            exam: activeNote.exam,
+            subject: activeNote.subject,
+            extractedText: activeNote.extractedText,
             existingQuestions: activeQuestions.map((q) => q.question),
           }
-        : {
-            topic: activeScope.mode === 'topic' ? concept.topic : activeScope.title,
-            level: activeScope.exam,
-            subject: activeScope.subject,
-            mode: activeScope.mode,
-            existingQuestions: activeQuestions.map((q) => q.question),
-          };
+        : isPyq
+          ? {
+              exam: activeScope.exam,
+              subject: activeScope.subject,
+              year: activeScope.year,
+              existingQuestions: activeQuestions.map((q) => q.question),
+            }
+          : {
+              topic: activeScope.mode === 'topic' ? concept.topic : activeScope.title,
+              level: activeScope.exam,
+              subject: activeScope.subject,
+              mode: activeScope.mode,
+              existingQuestions: activeQuestions.map((q) => q.question),
+            };
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -436,7 +535,9 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
           ...q,
           id: `${q.id || 'extra'}-${Date.now()}-${idx}`,
         }));
-        if ((activeScope.mode === 'subject' || activeScope.mode === 'pyq') && customQuestions) {
+        if (isNotes && onAppendNoteQuestions) {
+          onAppendNoteQuestions(stamped);
+        } else if ((activeScope.mode === 'subject' || activeScope.mode === 'pyq') && customQuestions) {
           setCustomQuestions([...customQuestions, ...stamped]);
         } else {
           onAppendQuestions(stamped);
@@ -464,7 +565,12 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
         paperTitle: activeScope.title,
         exam: activeScope.exam,
         subject: activeScope.subject,
-        year: activeScope.mode === 'pyq' ? activeScope.year : 'Practice',
+        year:
+          activeScope.mode === 'pyq'
+            ? activeScope.year
+            : activeScope.mode === 'notes'
+              ? 'Notes Quiz'
+              : 'Practice',
         score: stats.examScore,
         maxScore: stats.maxScore,
         correct: stats.correct,
@@ -472,6 +578,7 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
         total: stats.total,
         elapsedSec,
       });
+      autoSavedRef.current = true;
       setScoreSaved(true);
     } catch (err) {
       setQuizError(err instanceof Error ? err.message : 'Could not save score.');
@@ -638,17 +745,17 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!activePaper && activeScope.mode !== 'topic' && (
+              {!activePaper && activeScope.mode !== (activeNote ? 'notes' : 'topic') && (
                 <button
                   type="button"
                   onClick={handleBackToTopicQuiz}
                   className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[34px]"
                 >
-                  Back to Topic Quiz
+                  {activeNote ? 'Back to Notes Quiz' : 'Back to Topic Quiz'}
                 </button>
               )}
 
-              {onOpenPapers && !activePaper && (
+              {onOpenPapers && !activePaper && !activeNote && (
                 <button
                   type="button"
                   onClick={onOpenPapers}
@@ -979,9 +1086,9 @@ export const QuestionPractice: React.FC<QuestionPracticeProps> = ({
                   )}
                   <span>
                     {scoreSaved
-                      ? 'Score Saved to Account'
+                      ? 'Saved to Progress'
                       : isAuthenticated
-                        ? 'Save Score to History'
+                        ? 'Save Score to Progress'
                         : 'Sign In to Save Score'}
                   </span>
                 </button>

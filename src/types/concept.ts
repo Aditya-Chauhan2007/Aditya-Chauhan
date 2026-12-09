@@ -166,3 +166,18 @@ export interface ConceptBundle {
   videoScenes: VideoScene[];
   questions: PracticeQuestion[];
 }
+
+export type NoteSourceType = 'text' | 'photo' | 'pdf';
+
+export interface StudyNoteBundle {
+  id: string;
+  title: string;
+  sourceType: NoteSourceType;
+  exam: CompetitionTrack;
+  subject: string;
+  summary: string;
+  keyPoints: string[];
+  extractedText: string;
+  questions: PracticeQuestion[];
+}
+

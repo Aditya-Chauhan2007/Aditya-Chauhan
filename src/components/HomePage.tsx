@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  BarChart3,
   BookOpen,
+  Camera,
   ClipboardCheck,
+  FileText,
   Image as ImageIcon,
   Loader2,
   Lock,
+  NotebookPen,
   PlayCircle,
   Search,
   Trash2,
@@ -15,13 +19,15 @@ import {
   ConceptBundle,
   EXAM_SUBJECTS,
   normalizeExamTrack,
+  NoteSourceType,
   PreviousYearPaper,
   StudyLevel,
+  StudyNoteBundle,
   WorkspaceTab,
 } from '../types/concept';
 import { FEATURED_TOPICS, HERO_ILLUSTRATION } from '../data/featuredTopics';
 import { CURATED_PYQ_PAPERS } from '../data/previousYearPapers';
-import { SavedTopicRecord } from '../firebase';
+import { PyqAttemptRecord, SavedStudyNoteRecord, SavedTopicRecord } from '../firebase';
 
 interface HomePageProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -29,15 +35,24 @@ interface HomePageProps {
   authLoading: boolean;
   preferredLevel: StudyLevel;
   onChangePreferredLevel: (level: StudyLevel) => void;
-  onOpenAuth: (pendingTopic?: string) => void;
-  onSearchTopic: (topic: string, level: StudyLevel, subject?: string) => Promise<void>;
+  onOpenAuth: (pendingTopic?: string, targetTab?: WorkspaceTab) => void;
+  onSearchTopic: (
+    topic: string,
+    level: StudyLevel,
+    subject?: string,
+    targetTab?: WorkspaceTab
+  ) => Promise<void>;
   onOpenFeatured: (bundle: ConceptBundle, tab?: WorkspaceTab) => void;
   onOpenPapers: () => void;
+  onOpenNotes: (sourceType?: NoteSourceType, note?: StudyNoteBundle) => void;
+  onOpenProgress: () => void;
   onSolvePaper: (paper: PreviousYearPaper) => void;
   onDeleteSavedTopic: (topicId: string) => Promise<void>;
   isSearching: boolean;
   searchError: string | null;
   savedTopics: SavedTopicRecord[];
+  savedNotes: SavedStudyNoteRecord[];
+  pyqAttempts: PyqAttemptRecord[];
 }
 
 const SUGGESTED_TOPICS = [
@@ -49,31 +64,58 @@ const SUGGESTED_TOPICS = [
   'Eigenvalues & Matrices',
 ];
 
-const STUDY_CAPABILITIES = [
+const STUDY_CAPABILITIES: Array<{
+  index: string;
+  title: string;
+  description: string;
+  tab: WorkspaceTab;
+  actionLabel: string;
+  icon: typeof BookOpen;
+}> = [
   {
     index: '01.',
     title: 'Shortcuts & Trap Alerts',
     description: 'High-yield breakdowns tailored for JEE Main, NEET, UPSC CSE, GATE, and SSC with elimination tricks.',
+    tab: 'overview',
+    actionLabel: 'Open Guide',
     icon: BookOpen,
   },
   {
     index: '02.',
-    title: 'Interactive Visual Map',
-    description: 'Inspectable concept diagrams linking governing formulas, constitutional articles, or reaction pathways.',
+    title: 'Topic in Image Format',
+    description: 'Inspectable concept diagrams & visual summary cards ready to download as PNG or SVG.',
+    tab: 'image',
+    actionLabel: 'Open Image Mode',
     icon: ImageIcon,
   },
   {
     index: '03.',
-    title: 'Narrated AI Video',
-    description: 'Chapter-by-chapter animated explainer boards with crisp coach voiceover and live captions.',
+    title: 'Topic in AI Video Format',
+    description: 'Chapter-by-chapter animated explainer boards with Gemini voiceover narration and live captions.',
+    tab: 'video',
+    actionLabel: 'Watch AI Video',
     icon: PlayCircle,
   },
   {
     index: '04.',
     title: 'Timed Exam Drill (+4 / -1)',
     description: 'Negative-marking MCQ drills (+4/-1 & -1/3) with live pace timer and red wrong-answer review column.',
+    tab: 'practice',
+    actionLabel: 'Start Drill',
     icon: ClipboardCheck,
   },
+];
+
+const EXPLAIN_FORMAT_OPTIONS: Array<{
+  id: WorkspaceTab;
+  label: string;
+  cta: string;
+  icon: typeof BookOpen;
+}> = [
+  { id: 'overview', label: 'Full Guide', cta: 'Explain Topic', icon: BookOpen },
+  { id: 'image', label: 'Image', cta: 'Explain in Image', icon: ImageIcon },
+  { id: 'video', label: 'Video', cta: 'Explain in Video', icon: PlayCircle },
+  { id: 'practice', label: 'Quiz', cta: 'Practice Quiz', icon: ClipboardCheck },
 ];
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -86,21 +128,28 @@ export const HomePage: React.FC<HomePageProps> = ({
   onSearchTopic,
   onOpenFeatured,
   onOpenPapers,
+  onOpenNotes,
+  onOpenProgress,
   onSolvePaper,
   onDeleteSavedTopic,
   isSearching,
   searchError,
   savedTopics,
+  savedNotes,
+  pyqAttempts,
 }) => {
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState<StudyLevel>(preferredLevel);
   const [subject, setSubject] = useState<string>('All Subjects');
+  const [explainFormat, setExplainFormat] = useState<WorkspaceTab>('overview');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [failedCards, setFailedCards] = useState<Record<string, boolean>>({});
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
 
   const availableSubjects = EXAM_SUBJECTS[normalizeExamTrack(level)];
+  const activeFormatOption =
+    EXPLAIN_FORMAT_OPTIONS.find((opt) => opt.id === explainFormat) ?? EXPLAIN_FORMAT_OPTIONS[0];
 
   useEffect(() => {
     setLevel(preferredLevel);
@@ -154,20 +203,20 @@ export const HomePage: React.FC<HomePageProps> = ({
     if (!trimmed || isSearching) return;
     setSearchFocused(false);
     if (!isAuthenticated) {
-      onOpenAuth(trimmed);
+      onOpenAuth(trimmed, explainFormat);
       return;
     }
-    await onSearchTopic(trimmed, level, subject);
+    await onSearchTopic(trimmed, level, subject, explainFormat);
   };
 
   const handleQuickTopic = async (topicName: string) => {
     setQuery(topicName);
     setSearchFocused(false);
     if (!isAuthenticated) {
-      onOpenAuth(topicName);
+      onOpenAuth(topicName, explainFormat);
       return;
     }
-    await onSearchTopic(topicName, level, subject);
+    await onSearchTopic(topicName, level, subject, explainFormat);
   };
 
   const handleLevelClick = (lvl: StudyLevel) => {
@@ -242,7 +291,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                           onMouseDown={(e) => {
                             e.preventDefault();
                             setSearchFocused(false);
-                            onOpenFeatured(item, 'overview');
+                            onOpenFeatured(item, explainFormat);
                           }}
                           className="w-full flex items-center justify-between px-4 py-2 text-left text-sm hover:bg-slate-50"
                         >
@@ -257,7 +306,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                           onMouseDown={(e) => {
                             e.preventDefault();
                             setSearchFocused(false);
-                            onOpenFeatured(item, 'overview');
+                            onOpenFeatured(item, explainFormat);
                           }}
                           className="w-full flex items-center justify-between px-4 py-2 text-left text-sm hover:bg-slate-50"
                         >
@@ -300,7 +349,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     </>
                   ) : (
                     <>
-                      <span>Explain Topic</span>
+                      <span>{activeFormatOption.cta}</span>
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </>
                   )}
@@ -314,7 +363,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </p>
                   <button
                     type="button"
-                    onClick={() => onOpenAuth(query.trim() || undefined)}
+                    onClick={() => onOpenAuth(query.trim() || undefined, explainFormat)}
                     className="font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0"
                   >
                     Sign In / Sign Up
@@ -331,8 +380,35 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </div>
               )}
 
-              {/* Competition Exam Track & Subject Selector */}
+              {/* Competition Exam Track, Format & Subject Selector */}
               <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-medium text-slate-500">Explain format:</span>
+                  <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-1">
+                    {EXPLAIN_FORMAT_OPTIONS.map((opt) => {
+                      const FormatIcon = opt.icon;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setExplainFormat(opt.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            explainFormat === opt.id
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <FormatIcon
+                            className={`h-3.5 w-3.5 ${explainFormat === opt.id ? 'text-sky-600' : 'text-slate-400'}`}
+                            aria-hidden="true"
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs font-medium text-slate-500">Exam track:</span>
                   <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-1">
@@ -429,23 +505,135 @@ export const HomePage: React.FC<HomePageProps> = ({
       <section aria-label="Study Capabilities" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {STUDY_CAPABILITIES.map((cap) => {
           const Icon = cap.icon;
+          const previewBundle = savedTopics[0] ?? FEATURED_TOPICS[0];
           return (
-            <div
+            <button
               key={cap.title}
-              className="rounded-xl border border-slate-200 bg-white p-5 space-y-2.5"
+              type="button"
+              onClick={() => onOpenFeatured(previewBundle, cap.tab)}
+              className="group rounded-xl border border-slate-200 bg-white p-5 space-y-2.5 text-left hover:border-sky-300 transition-colors flex flex-col justify-between"
             >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-medium text-slate-400 tabular-nums">
-                  {cap.index}
-                </span>
-                <Icon className="h-4 w-4 text-sky-600" aria-hidden="true" />
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-medium text-slate-400 tabular-nums">
+                    {cap.index}
+                  </span>
+                  <Icon className="h-4 w-4 text-sky-600" aria-hidden="true" />
+                </div>
+                <h2 className="font-display text-base font-semibold text-slate-900 group-hover:text-sky-700 transition-colors">
+                  {cap.title}
+                </h2>
+                <p className="text-sm leading-relaxed text-slate-600">{cap.description}</p>
               </div>
-              <h2 className="font-display text-base font-semibold text-slate-900">{cap.title}</h2>
-              <p className="text-sm leading-relaxed text-slate-600">{cap.description}</p>
-            </div>
+              <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-sky-700">
+                <span>{cap.actionLabel}</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </button>
           );
         })}
       </section>
+
+      {/* Notes to Quiz Launch Strip */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-7 space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-slate-500">
+              Custom Notes Quiz · Written · Photo · PDF
+            </p>
+            <h2 className="font-display text-2xl font-semibold text-slate-900">
+              Have your own notes? Turn them into a quiz
+            </h2>
+            <p className="text-sm text-slate-600 max-w-2xl">
+              Paste written notes, upload or paste a photo of handwritten pages, or upload a PDF handout to extract a clean summary and generate exam-style MCQs.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenNotes('text')}
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
+          >
+            <span>Open Notes Studio</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 border-t border-slate-100 pt-5">
+          <button
+            type="button"
+            onClick={() => onOpenNotes('text')}
+            className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left hover:border-sky-300 hover:bg-sky-50/50 transition-colors"
+          >
+            <NotebookPen className="h-5 w-5 text-sky-600 mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-slate-900">Paste Written Notes</p>
+              <p className="text-xs text-slate-600">Type or paste lecture summaries and formulas</p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenNotes('photo')}
+            className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left hover:border-sky-300 hover:bg-sky-50/50 transition-colors"
+          >
+            <Camera className="h-5 w-5 text-sky-600 mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-slate-900">Upload / Paste Photo</p>
+              <p className="text-xs text-slate-600">Handwritten notebook pages or textbook snaps</p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenNotes('pdf')}
+            className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left hover:border-sky-300 hover:bg-sky-50/50 transition-colors"
+          >
+            <FileText className="h-5 w-5 text-sky-600 mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-slate-900">Upload PDF Notes</p>
+              <p className="text-xs text-slate-600">Lecture handouts, slides, or chapter PDFs</p>
+            </div>
+          </button>
+        </div>
+
+        {isAuthenticated && savedNotes.length > 0 && (
+          <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-medium text-slate-500">Recent notes:</span>
+            {savedNotes.slice(0, 4).map((note) => (
+              <button
+                key={note.id}
+                type="button"
+                onClick={() => onOpenNotes(note.sourceType, note)}
+                className="font-medium text-sky-700 hover:text-sky-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+              >
+                {note.title} ({note.questions.length} Qs)
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Progress Quick Snapshot Strip */}
+      {isAuthenticated && (
+        <section className="rounded-xl border border-slate-200 bg-white px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3 text-sm text-slate-700">
+            <BarChart3 className="h-4 w-4 text-sky-600 shrink-0" aria-hidden="true" />
+            <span className="font-semibold text-slate-900">Study Progress</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="font-mono text-xs tabular-nums">
+              {savedTopics.length} topics · {savedNotes.length} notes · {pyqAttempts.length} quizzes saved
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenProgress}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <span>Open Progress Dashboard</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </section>
+      )}
 
       {/* Persisted Firestore Saved Topics */}
       {isAuthenticated && savedTopics.length > 0 && (

@@ -224,6 +224,52 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidStudyNote(data, userId, noteId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'title',
+          'sourceType',
+          'exam',
+          'subject',
+          'summary',
+          'keyPoints',
+          'extractedText',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'title',
+          'sourceType',
+          'exam',
+          'subject',
+          'summary',
+          'keyPoints',
+          'extractedText',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == noteId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.sourceType is string && data.sourceType in ['text', 'photo', 'pdf']
+        && data.exam is string && data.exam in ['JEE Main', 'NEET', 'UPSC CSE', 'GATE', 'SSC / Banking', 'Olympiad']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2400
+        && data.keyPoints is list && data.keyPoints.size() >= 1 && data.keyPoints.size() <= 12 && data.keyPoints[0] is string
+        && data.extractedText is string && data.extractedText.size() >= 1 && data.extractedText.size() <= 8000
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 30 && data.questions[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId);
       allow list: if isVerified() && resource.data.uid == request.auth.uid && userId == request.auth.uid;
@@ -311,6 +357,30 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId));
         allow update: if false;
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(attemptId);
+      }
+
+      match /studyNotes/{noteId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid && userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidStudyNote(incoming(), userId, noteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidStudyNote(incoming(), userId, noteId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['questions', 'updatedAt'])
+          && incoming().questions.size() >= existing().questions.size();
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
       }
     }
   }

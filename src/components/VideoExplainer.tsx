@@ -746,11 +746,12 @@ function drawSceneCanvas(
   // Top editorial bar inside video
   ctx.fillStyle = '#94A3B8';
   ctx.font = '500 13px "IBM Plex Mono", monospace';
-  ctx.fillText(`CHAPTER 0${sceneIndex + 1} / 0${totalScenes}  ·  ${topic.toUpperCase()}`, 44, 46);
+  ctx.fillText(`CHAPTER 0${sceneIndex + 1} / 0${totalScenes}  ·  ${topic.toUpperCase().slice(0, 44)}`, 44, 46);
 
   ctx.fillStyle = '#F8FAFC';
-  ctx.font = '700 28px "Bricolage Grotesque", sans-serif';
-  ctx.fillText(scene.title, 44, 84);
+  ctx.font = '700 26px "Bricolage Grotesque", sans-serif';
+  const titleLines = wrapCanvasText(ctx, scene.title, W - 88, 1);
+  ctx.fillText(titleLines[0] ?? scene.title, 44, 82);
 
   // Progress bar across top
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
@@ -759,7 +760,7 @@ function drawSceneCanvas(
   ctx.fillRect(44, 100, (W - 88) * Math.max(0.02, progress), 3);
 
   // Center Animated Visualization Stage
-  const cx = 360;
+  const cx = 345;
   const cy = 288;
 
   if (scene.visualStyle === 'wave') {
@@ -770,7 +771,7 @@ function drawSceneCanvas(
       ctx.lineWidth = layer === 0 ? 3 : 2;
       const freq = 0.022 + layer * 0.008;
       const amp = 44 - layer * 10;
-      for (let x = 70; x <= 620; x += 4) {
+      for (let x = 70; x <= 595; x += 4) {
         const y = cy + Math.sin(x * freq - t * (2.8 + layer * 0.5)) * amp;
         if (x === 70) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
@@ -778,7 +779,7 @@ function drawSceneCanvas(
       ctx.stroke();
     }
     // Crest marker dot
-    const markerX = 240 + ((t * 90) % 300);
+    const markerX = 220 + ((t * 90) % 300);
     const markerY = cy + Math.sin(markerX * 0.022 - t * 2.8) * 44;
     ctx.beginPath();
     ctx.arc(markerX, markerY, 7, 0, Math.PI * 2);
@@ -786,9 +787,9 @@ function drawSceneCanvas(
     ctx.fill();
   } else if (scene.visualStyle === 'network') {
     const layers = [
-      [{ x: 140, y: 220 }, { x: 140, y: 290 }, { x: 140, y: 360 }],
-      [{ x: 320, y: 190 }, { x: 320, y: 255 }, { x: 320, y: 320 }, { x: 320, y: 385 }],
-      [{ x: 500, y: 245 }, { x: 500, y: 330 }],
+      [{ x: 135, y: 220 }, { x: 135, y: 290 }, { x: 135, y: 360 }],
+      [{ x: 310, y: 190 }, { x: 310, y: 255 }, { x: 310, y: 320 }, { x: 310, y: 385 }],
+      [{ x: 485, y: 245 }, { x: 485, y: 330 }],
     ];
     // Connections
     for (let l = 0; l < layers.length - 1; l++) {
@@ -875,7 +876,7 @@ function drawSceneCanvas(
     const bars = 6;
     for (let i = 0; i < bars; i++) {
       const bh = 60 + Math.abs(Math.sin(t * 2 + i * 0.8)) * 120;
-      const bx = 130 + i * 74;
+      const bx = 110 + i * 74;
       const by = 390 - bh;
       drawRoundedRect(ctx, bx, by, 44, bh, 6);
       ctx.fillStyle = i % 2 === 0 ? accent.main : accent.light;
@@ -885,9 +886,9 @@ function drawSceneCanvas(
     // 'flow' default: progressive blocks with traveling energy particles
     const steps = 3;
     for (let i = 0; i < steps; i++) {
-      const bx = 100 + i * 190;
+      const bx = 80 + i * 182;
       const by = cy - 42;
-      drawRoundedRect(ctx, bx, by, 140, 84, 12);
+      drawRoundedRect(ctx, bx, by, 136, 84, 12);
       ctx.fillStyle = '#1E293B';
       ctx.fill();
       ctx.strokeStyle = accent.light;
@@ -897,15 +898,21 @@ function drawSceneCanvas(
       ctx.fillStyle = '#F8FAFC';
       ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
       const label = scene.keyPoints[i] ?? `Stage ${i + 1}`;
+      const flowLines = wrapCanvasText(ctx, label, 118, 2);
       ctx.textAlign = 'center';
-      ctx.fillText(label.slice(0, 18), bx + 70, cy + 5);
+      if (flowLines.length === 1) {
+        ctx.fillText(flowLines[0], bx + 68, cy + 5);
+      } else {
+        ctx.fillText(flowLines[0], bx + 68, cy - 4);
+        ctx.fillText(flowLines[1], bx + 68, cy + 14);
+      }
       ctx.textAlign = 'left';
 
       if (i < steps - 1) {
-        const px = bx + 140 + ((t * 60) % 50);
+        const px = bx + 136 + ((t * 60) % 46);
         ctx.beginPath();
-        ctx.moveTo(bx + 142, cy);
-        ctx.lineTo(bx + 188, cy);
+        ctx.moveTo(bx + 138, cy);
+        ctx.lineTo(bx + 180, cy);
         ctx.strokeStyle = 'rgba(148,163,184,0.45)';
         ctx.lineWidth = 2;
         ctx.stroke();
@@ -919,9 +926,9 @@ function drawSceneCanvas(
   }
 
   // Right Side Key Callouts Panel inside Video
-  const panelX = 630;
-  const panelY = 148;
-  drawRoundedRect(ctx, panelX, panelY, 286, 268, 12);
+  const panelX = 620;
+  const panelY = 142;
+  drawRoundedRect(ctx, panelX, panelY, 296, 276, 12);
   ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
@@ -930,38 +937,88 @@ function drawSceneCanvas(
 
   ctx.fillStyle = accent.light;
   ctx.font = '600 12px "IBM Plex Mono", monospace';
-  ctx.fillText('KEY VISUAL TAKEAWAYS', panelX + 20, panelY + 32);
+  ctx.fillText('KEY VISUAL TAKEAWAYS', panelX + 20, panelY + 30);
 
   (scene.keyPoints ?? []).slice(0, 3).forEach((pt, idx) => {
-    const itemY = panelY + 66 + idx * 48;
+    const itemY = panelY + 62 + idx * 48;
     ctx.fillStyle = accent.main;
     ctx.beginPath();
     ctx.arc(panelX + 28, itemY - 5, 5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#F1F5F9';
-    ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(pt.slice(0, 26), panelX + 44, itemY);
+    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+    const lines = wrapCanvasText(ctx, pt, 232, 2);
+    ctx.fillText(lines[0] ?? '', panelX + 44, itemY);
+    if (lines[1]) {
+      ctx.fillText(lines[1], panelX + 44, itemY + 17);
+    }
   });
 
   if (scene.equation) {
-    drawRoundedRect(ctx, panelX + 20, panelY + 204, 246, 42, 8);
+    drawRoundedRect(ctx, panelX + 20, panelY + 214, 256, 42, 8);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.fill();
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = '500 14px "IBM Plex Mono", monospace';
-    ctx.fillText(scene.equation.slice(0, 24), panelX + 34, panelY + 230);
+    ctx.font = '500 13px "IBM Plex Mono", monospace';
+    const eqLines = wrapCanvasText(ctx, scene.equation, 232, 1);
+    ctx.fillText(eqLines[0] ?? '', panelX + 32, panelY + 240);
   }
 
   // Bottom Captions Strip
   if (showCaptions && scene.caption) {
-    drawRoundedRect(ctx, 44, H - 76, W - 88, 48, 8);
+    drawRoundedRect(ctx, 44, H - 82, W - 88, 56, 8);
     ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
     ctx.fill();
     ctx.fillStyle = '#F8FAFC';
-    ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(scene.caption.slice(0, 88), W / 2, H - 46);
+    const capLines = wrapCanvasText(ctx, scene.caption, W - 128, 2);
+    if (capLines.length <= 1) {
+      ctx.fillText(capLines[0] ?? '', W / 2, H - 49);
+    } else {
+      ctx.fillText(capLines[0], W / 2, H - 59);
+      ctx.fillText(capLines[1], W / 2, H - 39);
+    }
     ctx.textAlign = 'left';
   }
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+      if (lines.length === maxLines) {
+        break;
+      }
+    }
+  }
+  if (lines.length < maxLines && current) {
+    lines.push(current);
+  }
+  if (lines.length === maxLines && words.length > 1) {
+    const lastIdx = maxLines - 1;
+    while (ctx.measureText(`${lines[lastIdx]}…`).width > maxWidth && lines[lastIdx].length > 4) {
+      lines[lastIdx] = lines[lastIdx].slice(0, -1);
+    }
+    const joinedWords = lines.join(' ').split(/\s+/).length;
+    if (joinedWords < words.length && !lines[lastIdx].endsWith('…')) {
+      lines[lastIdx] = `${lines[lastIdx]}…`;
+    }
+  }
+  return lines;
 }
