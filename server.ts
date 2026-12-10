@@ -298,6 +298,59 @@ const notesQuizSchema = {
   required: ['title', 'subject', 'summary', 'keyPoints', 'extractedText', 'questions'],
 };
 
+const mockTestSchema = {
+  type: Type.ARRAY,
+  description: 'Custom competitive-exam mock test questions matching requested count, answer type, difficulty, and source mix',
+  items: {
+    type: Type.OBJECT,
+    properties: {
+      id: { type: Type.STRING },
+      questionType: {
+        type: Type.STRING,
+        description: 'Either "single" (exactly 1 correct option) or "multiple" (MSQ: 2 or 3 correct options)',
+      },
+      difficulty: { type: Type.STRING, description: 'One of: Concept Check, Application, Challenge' },
+      question: { type: Type.STRING },
+      options: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'Exactly 4 distinct answer choices',
+      },
+      correctIndex: { type: Type.INTEGER, description: 'Primary 0-based index (0 to 3)' },
+      correctIndices: {
+        type: Type.ARRAY,
+        items: { type: Type.INTEGER },
+        description: 'Sorted 0-based indices (0 to 3) of ALL correct options: 1 index for single, 2 or 3 indices for multiple',
+      },
+      hint: { type: Type.STRING },
+      explanation: {
+        type: Type.STRING,
+        description: 'Clear explanation verifying every correct option and why wrong options fail',
+      },
+      sourceTag: {
+        type: Type.STRING,
+        description: 'e.g. "PYQ · JEE Main 2023" when modeled on a previous year question, or "AI · Application" when freshly authored',
+      },
+      subject: { type: Type.STRING },
+      originType: { type: Type.STRING, description: 'Either "pyq" or "ai"' },
+    },
+    required: [
+      'id',
+      'questionType',
+      'difficulty',
+      'question',
+      'options',
+      'correctIndex',
+      'correctIndices',
+      'hint',
+      'explanation',
+      'sourceTag',
+      'subject',
+      'originType',
+    ],
+  },
+};
+
 const explainCache = new Map<string, Record<string, unknown>>();
 const narrateCache = new Map<string, { audioBase64: string; mimeType: string }>();
 const pyqCache = new Map<string, Record<string, unknown>[]>();
@@ -865,6 +918,213 @@ ${extractedText}
       : [];
 
     res.json({ questions: stamped });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+const VALID_MOCK_EXAMS = new Set([
+  'JEE Main',
+  'NEET',
+  'UPSC CSE',
+  'GATE',
+  'SSC / Banking',
+  'Olympiad',
+]);
+
+app.post('/api/mock-test', async (req, res) => {
+  try {
+    const examRaw = typeof req.body?.exam === 'string' ? req.body.exam.trim() : 'JEE Main';
+    const exam = VALID_MOCK_EXAMS.has(examRaw) ? examRaw : 'JEE Main';
+    const subjectRaw = typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 60) : '';
+    const subject = subjectRaw && subjectRaw !== 'All Subjects' ? subjectRaw : '';
+    const topicFocus =
+      typeof req.body?.topicFocus === 'string' ? req.body.topicFocus.trim().slice(0, 140) : '';
+
+    const rawCount = Number(req.body?.questionCount);
+    const questionCount = Number.isFinite(rawCount)
+      ? Math.min(25, Math.max(1, Math.round(rawCount)))
+      : 10;
+
+    const answerModeRaw = typeof req.body?.answerMode === 'string' ? req.body.answerMode.trim() : 'mixed';
+    const answerMode: 'single' | 'mixed' | 'multiple' =
+      answerModeRaw === 'single' || answerModeRaw === 'multiple' ? answerModeRaw : 'mixed';
+
+    const difficultyRaw = typeof req.body?.difficulty === 'string' ? req.body.difficulty.trim() : 'Mixed';
+    const difficulty =
+      difficultyRaw === 'Concept Check' ||
+      difficultyRaw === 'Application' ||
+      difficultyRaw === 'Challenge'
+        ? difficultyRaw
+        : 'Mixed';
+
+    const sourceMixRaw = typeof req.body?.sourceMix === 'string' ? req.body.sourceMix.trim() : 'mixed';
+    const sourceMix: 'mixed' | 'pyq' | 'ai' =
+      sourceMixRaw === 'pyq' || sourceMixRaw === 'ai' ? sourceMixRaw : 'mixed';
+
+    const existingQuestions = Array.isArray(req.body?.existingQuestions)
+      ? req.body.existingQuestions
+          .filter((q: unknown): q is string => typeof q === 'string' && q.trim().length > 0)
+          .slice(0, 15)
+          .join(' | ')
+      : '';
+
+    const answerInstruction =
+      answerMode === 'single'
+        ? '- Every question MUST have questionType: "single" with EXACTLY ONE correct option (correctIndices must have length 1).'
+        : answerMode === 'multiple'
+          ? '- Every question MUST have questionType: "multiple" (One-or-more-than-one correct MSQ style, e.g. "Which of the following statements/expressions are correct?"). Each question MUST have 2 or 3 strictly true options listed in correctIndices (length 2 or 3).'
+          : `- Mix Single Choice and Multiple Correct (MSQ) questions: roughly half with questionType: "single" (exactly 1 correct option) and half with questionType: "multiple" (2 or 3 strictly correct options in correctIndices). Clearly phrase MSQ questions so students know multiple options can apply.`;
+
+    const difficultyInstruction =
+      difficulty === 'Mixed'
+        ? '- Mix Concept Check, Application, and Challenge difficulties evenly.'
+        : `- Keep ALL questions at the "${difficulty}" tier (set difficulty: "${difficulty}").`;
+
+    const sourceInstruction =
+      sourceMix === 'pyq'
+        ? `- Modeled strictly on authentic ${exam} Previous Year Questions (2019-2024). Set originType: "pyq" and sourceTag to e.g. "PYQ · ${exam} 2023".`
+        : sourceMix === 'ai'
+          ? `- Author 100% fresh, original AI-generated ${exam}-caliber questions testing deeper intuition and traps. Set originType: "ai" and sourceTag to e.g. "AI Generated · ${subject || exam}".`
+          : `- Blend ~50% Previous Year Questions (originType: "pyq", sourceTag: "PYQ · ${exam} 2022/2023/2024") and ~50% fresh original AI-crafted exam questions (originType: "ai", sourceTag: "AI Generated · ${subject || exam}").`;
+
+    const prompt = `Create ${questionCount} competitive-exam mock test questions for ${exam}${subject ? ` — Subject: ${subject}` : ' across core syllabus subjects'}${topicFocus ? ` (Chapter / Topic Focus: ${topicFocus})` : ''}.
+
+Strict Rules:
+${answerInstruction}
+${difficultyInstruction}
+${sourceInstruction}
+- Provide exactly 4 distinct options per question.
+- Set correctIndices to the sorted 0-based indices (each 0..3) of ALL correct choices, and set correctIndex to correctIndices[0].
+- Do NOT repeat any of these existing questions: ${existingQuestions || 'none'}.
+- Provide a concise strategy hint and a clear explanation covering why the right option(s) hold and why the distractors are wrong.`;
+
+    const ai = getAiClient();
+    const generateWithModel = (modelName: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite') =>
+      withRetry(() =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            systemInstruction:
+              'You are Clarify, an expert competitive-exam mock test setter for JEE Main/Advanced, NEET, UPSC CSE, GATE, SSC, and Olympiads. You craft rigorous single-choice and multiple-correct (MSQ) questions modeled on real past papers and fresh conceptual variations.',
+            responseMimeType: 'application/json',
+            responseSchema: mockTestSchema,
+            thinkingConfig: {
+              thinkingLevel:
+                modelName === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+            },
+          },
+        })
+      );
+
+    let response;
+    try {
+      response = await generateWithModel('gemini-4-hydrogen');
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (
+        msg.includes('high demand') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('503') ||
+        msg.includes('429')
+      ) {
+        response = await generateWithModel('gemini-3.5-flash-lite');
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    const rawParsed = JSON.parse((response.text ?? '[]').trim());
+    const rawList = Array.isArray(rawParsed) ? rawParsed : [];
+
+    const normalizedQuestions = rawList
+      .slice(0, questionCount)
+      .map((item: Record<string, unknown>, idx: number) => {
+        const rawOptions = Array.isArray(item.options)
+          ? item.options
+              .map((o) => (typeof o === 'string' ? o.trim() : String(o ?? '').trim()))
+              .filter(Boolean)
+          : [];
+        while (rawOptions.length < 4) {
+          rawOptions.push(`Option ${String.fromCharCode(65 + rawOptions.length)}`);
+        }
+        const options = rawOptions.slice(0, 4);
+
+        const rawMulti = Array.isArray(item.correctIndices) ? item.correctIndices : [];
+        const uniqueValid = Array.from(
+          new Set(
+            rawMulti
+              .map((n) => Number(n))
+              .filter((n) => Number.isInteger(n) && n >= 0 && n <= 3)
+          )
+        ).sort((a, b) => a - b);
+
+        const fallbackSingle =
+          Number.isInteger(Number(item.correctIndex)) &&
+          Number(item.correctIndex) >= 0 &&
+          Number(item.correctIndex) <= 3
+            ? Number(item.correctIndex)
+            : 0;
+
+        const cleanIndices = uniqueValid.length > 0 ? uniqueValid : [fallbackSingle];
+        const finalType: 'single' | 'multiple' =
+          answerMode === 'single'
+            ? 'single'
+            : cleanIndices.length > 1
+              ? 'multiple'
+              : 'single';
+        const finalIndices = finalType === 'single' ? [cleanIndices[0]] : cleanIndices;
+
+        const rawDiff = typeof item.difficulty === 'string' ? item.difficulty.trim() : '';
+        const finalDiff: 'Concept Check' | 'Application' | 'Challenge' =
+          rawDiff === 'Concept Check' || rawDiff === 'Application' || rawDiff === 'Challenge'
+            ? rawDiff
+            : difficulty !== 'Mixed'
+              ? difficulty
+              : 'Application';
+
+        const originTag =
+          typeof item.sourceTag === 'string' && item.sourceTag.trim()
+            ? item.sourceTag.trim().slice(0, 80)
+            : item.originType === 'pyq' || sourceMix === 'pyq'
+              ? `PYQ · ${exam}`
+              : `AI Generated · ${subject || exam}`;
+
+        return {
+          id: `mockq-${Date.now()}-${idx}`,
+          questionType: finalType,
+          difficulty: finalDiff,
+          question:
+            typeof item.question === 'string' && item.question.trim()
+              ? item.question.trim()
+              : `Question ${idx + 1}`,
+          options,
+          correctIndex: finalIndices[0],
+          correctIndices: finalIndices,
+          hint:
+            typeof item.hint === 'string' && item.hint.trim()
+              ? item.hint.trim()
+              : 'Check boundary conditions and eliminate inconsistent statements first.',
+          explanation:
+            typeof item.explanation === 'string' && item.explanation.trim()
+              ? item.explanation.trim()
+              : 'Review the governing principle and verify each option against the question stem.',
+          sourceTag: originTag,
+          subject:
+            typeof item.subject === 'string' && item.subject.trim()
+              ? item.subject.trim().slice(0, 60)
+              : subject || exam,
+        };
+      });
+
+    if (normalizedQuestions.length === 0) {
+      res.status(502).json({ error: 'No mock test questions were generated. Please try again.' });
+      return;
+    }
+
+    res.json({ questions: normalizedQuestions });
   } catch (err) {
     const { status, message } = getErrorMessage(err);
     res.status(status).json({ error: message });

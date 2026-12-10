@@ -33,11 +33,12 @@ interface ProgressDashboardProps {
   onOpenTopic: (topic: ConceptBundle) => void;
   onOpenNote: (note: StudyNoteBundle) => void;
   onOpenPapers: () => void;
+  onOpenMockTest?: () => void;
   onOpenNotesStudio: () => void;
   onDeleteAttempt: (attemptId: string) => Promise<void>;
 }
 
-type TypeFilter = 'all' | 'pyq' | 'practice' | 'notes';
+type TypeFilter = 'all' | 'pyq' | 'mock' | 'practice' | 'notes';
 
 function formatDuration(seconds: number): string {
   if (seconds <= 0) return '00:00';
@@ -50,14 +51,16 @@ function formatDuration(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function classifyAttemptType(year: string): 'pyq' | 'notes' | 'practice' {
+function classifyAttemptType(year: string): 'pyq' | 'mock' | 'notes' | 'practice' {
   if (year === 'Notes Quiz') return 'notes';
+  if (year === 'Mock Test') return 'mock';
   if (year === 'Practice') return 'practice';
   return 'pyq';
 }
 
 function attemptTypeLabel(year: string): string {
   if (year === 'Notes Quiz') return 'Notes Quiz';
+  if (year === 'Mock Test') return 'Custom Mock Test';
   if (year === 'Practice') return 'Topic & Subject';
   return `Past Paper · ${year}`;
 }
@@ -72,6 +75,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
   onOpenTopic,
   onOpenNote,
   onOpenPapers,
+  onOpenMockTest,
   onOpenNotesStudio,
   onDeleteAttempt,
 }) => {
@@ -360,6 +364,15 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                   >
                     Solve a Past Paper
                   </button>
+                  {onOpenMockTest && (
+                    <button
+                      type="button"
+                      onClick={onOpenMockTest}
+                      className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+                    >
+                      Create Mock Test
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onOpenNotesStudio}
@@ -446,6 +459,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                   {(
                     [
                       { id: 'all', label: 'All' },
+                      { id: 'mock', label: 'Mock Tests' },
                       { id: 'pyq', label: 'Past Papers' },
                       { id: 'practice', label: 'Topic & Subject' },
                       { id: 'notes', label: 'Notes Quiz' },

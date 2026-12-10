@@ -45,6 +45,7 @@ interface HomePageProps {
   onOpenFeatured: (bundle: ConceptBundle, tab?: WorkspaceTab) => void;
   onOpenPapers: () => void;
   onOpenNotes: (sourceType?: NoteSourceType, note?: StudyNoteBundle) => void;
+  onOpenMockTest: () => void;
   onOpenProgress: () => void;
   onSolvePaper: (paper: PreviousYearPaper) => void;
   onDeleteSavedTopic: (topicId: string) => Promise<void>;
@@ -129,6 +130,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenFeatured,
   onOpenPapers,
   onOpenNotes,
+  onOpenMockTest,
   onOpenProgress,
   onSolvePaper,
   onDeleteSavedTopic,
@@ -611,6 +613,29 @@ export const HomePage: React.FC<HomePageProps> = ({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Custom Mock Test Builder Launch Strip */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-slate-500">
+            Custom Mock Simulator · Countdown Timer · MSQ &amp; Negative Marking · PYQ + AI
+          </p>
+          <h2 className="font-display text-2xl font-semibold text-slate-900">
+            Create a custom timed mock test
+          </h2>
+          <p className="text-sm text-slate-600 max-w-2xl">
+            Pick your time limit, exam, subject, single or multiple correct answers (MSQ), custom negative marking (+4/-1, +2/-0.67, or zero), difficulty tier, and Previous Year + AI question mix.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenMockTest}
+          className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-sm font-medium text-white hover:bg-sky-700 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
+        >
+          <span>Create Mock Test</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
       </section>
 
       {/* Progress Quick Snapshot Strip */}

@@ -3,7 +3,7 @@ import { ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
 import { WorkspaceTab } from '../types/concept';
 
 interface NavbarProps {
-  activeView: 'home' | 'workspace' | 'papers' | 'notes' | 'progress';
+  activeView: 'home' | 'workspace' | 'papers' | 'notes' | 'mock' | 'progress';
   activeTab: WorkspaceTab;
   userDisplayName: string | null;
   userEmail: string | null;
@@ -13,6 +13,7 @@ interface NavbarProps {
   onQuickJumpTab: (tab: WorkspaceTab) => void;
   onOpenPapers: () => void;
   onOpenNotes: () => void;
+  onOpenMockTest: () => void;
   onOpenProgress: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
@@ -20,15 +21,14 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({
   activeView,
-  activeTab,
   userDisplayName,
   userEmail,
   savedCount,
   isVerifiedUser,
   onNavigateHome,
-  onQuickJumpTab,
   onOpenPapers,
   onOpenNotes,
+  onOpenMockTest,
   onOpenProgress,
   onOpenAuth,
   onSignOut,
@@ -76,14 +76,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onQuickJumpTab('practice')}
+            onClick={onOpenMockTest}
             className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 ${
-              activeView === 'workspace' && activeTab === 'practice'
+              activeView === 'mock'
                 ? 'border-sky-600 text-slate-900'
                 : 'border-transparent hover:text-slate-900 hover:border-slate-300'
             }`}
           >
-            Practice
+            Mock Test
           </button>
           <button
             type="button"

@@ -115,10 +115,31 @@ export interface PracticeQuestion {
   question: string;
   options: string[];
   correctIndex: number;
+  correctIndices?: number[];
+  questionType?: 'single' | 'multiple';
   hint: string;
   explanation: string;
   sourceTag?: string;
   subject?: string;
+}
+
+export type QuestionAnswerMode = 'single' | 'mixed' | 'multiple';
+export type MockDifficulty = 'Concept Check' | 'Application' | 'Challenge' | 'Mixed';
+export type MockSourceMix = 'mixed' | 'pyq' | 'ai';
+
+export interface MockTestBundle {
+  id: string;
+  title: string;
+  exam: CompetitionTrack;
+  subject: string;
+  durationMinutes: number;
+  answerMode: QuestionAnswerMode;
+  difficulty: MockDifficulty;
+  sourceMix: MockSourceMix;
+  positiveMarks: number;
+  negativeMarks: number;
+  topicFocus?: string;
+  questions: PracticeQuestion[];
 }
 
 export interface PreviousYearPaper {

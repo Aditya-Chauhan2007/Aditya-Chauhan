@@ -25,6 +25,7 @@ interface PreviousYearPapersProps {
   pyqAttempts: PyqAttemptRecord[];
   onBackHome: () => void;
   onOpenPaper: (paper: PreviousYearPaper) => void;
+  onOpenMockTest?: () => void;
   onDeleteAttempt: (attemptId: string) => Promise<void>;
 }
 
@@ -40,6 +41,7 @@ export const PreviousYearPapers: React.FC<PreviousYearPapersProps> = ({
   pyqAttempts,
   onBackHome,
   onOpenPaper,
+  onOpenMockTest,
   onDeleteAttempt,
 }) => {
   const [selectedExam, setSelectedExam] = useState<CompetitionTrack>(initialExam);
@@ -162,7 +164,7 @@ export const PreviousYearPapers: React.FC<PreviousYearPapersProps> = ({
 
       {/* Custom Exam / Subject / Year Paper Builder */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-xl font-semibold text-slate-900">
               Launch a Year &amp; Subject Paper
@@ -171,6 +173,16 @@ export const PreviousYearPapers: React.FC<PreviousYearPapersProps> = ({
               Choose your exam track, subject, and year to start a 5-question past paper drill (expandable to 10+ questions).
             </p>
           </div>
+          {onOpenMockTest && (
+            <button
+              type="button"
+              onClick={onOpenMockTest}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-50 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              <span>Create Custom Mock (Timer &amp; MSQ)</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleGenerateCustomPaper} className="space-y-4">

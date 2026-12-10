@@ -32,8 +32,12 @@ import firebaseConfig from '../firebase-applet-config.json';
 import {
   CompetitionTrack,
   ConceptBundle,
+  MockDifficulty,
+  MockSourceMix,
+  MockTestBundle,
   NoteSourceType,
   PracticeQuestion,
+  QuestionAnswerMode,
   StudyLevel,
   StudyNoteBundle,
 } from './types/concept';
@@ -140,6 +144,11 @@ export interface PyqAttemptRecord {
 export interface SavedStudyNoteRecord extends StudyNoteBundle {
   ownerUid: string;
   updatedAtMs?: number;
+}
+
+export interface SavedMockTestRecord extends MockTestBundle {
+  ownerUid: string;
+  createdAtMs?: number;
 }
 
 function clampStr(val: string | undefined, fallback: string, maxLen: number): string {
@@ -670,4 +679,134 @@ export function subscribeUserStudyNotes(
     }
   );
 }
+
+export async function saveMockTest(
+  uid: string,
+  mockTest: Omit<MockTestBundle, 'id'>
+): Promise<SavedMockTestRecord> {
+  const mockId = `mock-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const mockPath = `users/${uid}/mockTests/${mockId}`;
+  try {
+    const validExams: CompetitionTrack[] = [
+      'JEE Main',
+      'NEET',
+      'UPSC CSE',
+      'GATE',
+      'SSC / Banking',
+      'Olympiad',
+    ];
+    const validAnswerModes: QuestionAnswerMode[] = ['single', 'mixed', 'multiple'];
+    const validDifficulties: MockDifficulty[] = [
+      'Concept Check',
+      'Application',
+      'Challenge',
+      'Mixed',
+    ];
+    const validSourceMixes: MockSourceMix[] = ['mixed', 'pyq', 'ai'];
+
+    const exam: CompetitionTrack = validExams.includes(mockTest.exam)
+      ? mockTest.exam
+      : 'JEE Main';
+    const answerMode: QuestionAnswerMode = validAnswerModes.includes(mockTest.answerMode)
+      ? mockTest.answerMode
+      : 'mixed';
+    const difficulty: MockDifficulty = validDifficulties.includes(mockTest.difficulty)
+      ? mockTest.difficulty
+      : 'Mixed';
+    const sourceMix: MockSourceMix = validSourceMixes.includes(mockTest.sourceMix)
+      ? mockTest.sourceMix
+      : 'mixed';
+
+    const durationMinutes = Math.max(
+      5,
+      Math.min(180, Math.round(Number(mockTest.durationMinutes) || 15))
+    );
+    const positiveMarks = Math.max(
+      1,
+      Math.min(10, Number(mockTest.positiveMarks) || 4)
+    );
+    const negativeMarks = Math.max(
+      0,
+      Math.min(5, Number(mockTest.negativeMarks ?? 1))
+    );
+    const topicFocus = clampStr(mockTest.topicFocus, '', 140);
+    const cleanQuestions = (mockTest.questions ?? []).slice(0, 30);
+
+    const sanitized: Omit<SavedMockTestRecord, 'createdAtMs'> = {
+      id: mockId,
+      ownerUid: uid,
+      title: clampStr(mockTest.title, `${exam} Custom Mock Test`, 140),
+      exam,
+      subject: clampStr(mockTest.subject, 'All Subjects', 60),
+      durationMinutes,
+      answerMode,
+      difficulty,
+      sourceMix,
+      positiveMarks,
+      negativeMarks,
+      ...(topicFocus ? { topicFocus } : {}),
+      questions: cleanQuestions,
+    };
+
+    await setDoc(doc(db, 'users', uid, 'mockTests', mockId), {
+      ...sanitized,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ...sanitized,
+      createdAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, mockPath);
+  }
+}
+
+export async function deleteMockTest(uid: string, mockId: string): Promise<void> {
+  const mockPath = `users/${uid}/mockTests/${mockId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'mockTests', mockId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, mockPath);
+  }
+}
+
+export function subscribeUserMockTests(
+  uid: string,
+  onMockTests: (mocks: SavedMockTestRecord[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/mockTests`;
+  const q = query(
+    collection(db, 'users', uid, 'mockTests'),
+    where('ownerUid', '==', uid),
+    limit(25)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: SavedMockTestRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const createdAt = data.createdAt as Timestamp | undefined;
+        return {
+          ...(data as unknown as SavedMockTestRecord),
+          id: d.id,
+          createdAtMs: createdAt?.toMillis ? createdAt.toMillis() : 0,
+        };
+      });
+      items.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+      onMockTests(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
 

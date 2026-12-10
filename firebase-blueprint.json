@@ -404,6 +404,107 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MockTest": {
+      "title": "MockTest",
+      "description": "Student-created custom timed mock test with exam, subject, answer mode, negative marking, difficulty, and PYQ+AI questions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the mock test.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning student.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the custom mock test.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "exam": {
+          "type": "string",
+          "description": "Competitive exam track.",
+          "enum": ["JEE Main", "NEET", "UPSC CSE", "GATE", "SSC / Banking", "Olympiad"]
+        },
+        "subject": {
+          "type": "string",
+          "description": "Selected exam subject.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Mock test countdown duration in minutes."
+        },
+        "answerMode": {
+          "type": "string",
+          "description": "Single correct, multiple correct (MSQ), or mixed.",
+          "enum": ["single", "mixed", "multiple"]
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Difficulty level filter.",
+          "enum": ["Concept Check", "Application", "Challenge", "Mixed"]
+        },
+        "sourceMix": {
+          "type": "string",
+          "description": "Question source blend (PYQ + AI, PYQ only, or AI only).",
+          "enum": ["mixed", "pyq", "ai"]
+        },
+        "positiveMarks": {
+          "type": "number",
+          "description": "Marks awarded for a correct answer."
+        },
+        "negativeMarks": {
+          "type": "number",
+          "description": "Marks deducted for an incorrect answer (0 for no negative marking)."
+        },
+        "topicFocus": {
+          "type": "string",
+          "description": "Optional specific chapter or topic focus.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "questions": {
+          "type": "array",
+          "description": "Ordered list of single-choice and multiple-correct questions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the mock test was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the mock test was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "exam",
+        "subject",
+        "durationMinutes",
+        "answerMode",
+        "difficulty",
+        "sourceMix",
+        "positiveMarks",
+        "negativeMarks",
+        "questions",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -417,11 +518,15 @@
     },
     "/users/{userId}/pyqAttempts/{attemptId}": {
       "schema": { "$ref": "#/entities/PyqAttempt" },
-      "description": "Saved previous year paper quiz scores owned by the parent user."
+      "description": "Saved previous year paper and mock test quiz scores owned by the parent user."
     },
     "/users/{userId}/studyNotes/{noteId}": {
       "schema": { "$ref": "#/entities/StudyNote" },
       "description": "Saved student note digests and generated note quizzes owned by the parent user."
+    },
+    "/users/{userId}/mockTests/{mockId}": {
+      "schema": { "$ref": "#/entities/MockTest" },
+      "description": "Saved custom timed mock tests created by the parent user."
     }
   }
 }

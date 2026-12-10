@@ -6,12 +6,14 @@ import { HomePage } from './components/HomePage';
 import { ConceptWorkspace } from './components/ConceptWorkspace';
 import { PreviousYearPapers } from './components/PreviousYearPapers';
 import { NotesStudio } from './components/NotesStudio';
+import { MockTestStudio } from './components/MockTestStudio';
 import { ProgressDashboard } from './components/ProgressDashboard';
 import { QuestionPractice } from './components/QuestionPractice';
 import { AuthModal } from './components/AuthModal';
 import { FEATURED_TOPICS } from './data/featuredTopics';
 import {
   ConceptBundle,
+  MockTestBundle,
   normalizeExamTrack,
   NoteSourceType,
   PracticeQuestion,
@@ -22,17 +24,21 @@ import {
 } from './types/concept';
 import {
   auth,
+  deleteMockTest,
   deletePyqAttempt,
   deleteSavedTopic,
   deleteStudyNote,
   ensureUserProfile,
   PyqAttemptRecord,
+  SavedMockTestRecord,
   SavedStudyNoteRecord,
   SavedTopicRecord,
+  saveMockTest,
   savePyqAttempt,
   saveSearchedTopic,
   saveStudyNote,
   signOutUser,
+  subscribeUserMockTests,
   subscribeUserPyqAttempts,
   subscribeUserStudyNotes,
   subscribeUserTopics,
@@ -44,7 +50,7 @@ import {
 
 export default function App() {
   const [activeView, setActiveView] = useState<
-    'home' | 'workspace' | 'papers' | 'notes' | 'progress'
+    'home' | 'workspace' | 'papers' | 'notes' | 'mock' | 'progress'
   >('home');
   const [activeConcept, setActiveConcept] = useState<ConceptBundle>(FEATURED_TOPICS[0]);
   const [activePaper, setActivePaper] = useState<PreviousYearPaper | null>(null);
@@ -62,6 +68,7 @@ export default function App() {
   const [savedTopics, setSavedTopics] = useState<SavedTopicRecord[]>([]);
   const [pyqAttempts, setPyqAttempts] = useState<PyqAttemptRecord[]>([]);
   const [savedNotes, setSavedNotes] = useState<SavedStudyNoteRecord[]>([]);
+  const [savedMocks, setSavedMocks] = useState<SavedMockTestRecord[]>([]);
   const [preferredLevel, setPreferredLevel] = useState<StudyLevel>('JEE Main');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingSearch, setPendingSearch] = useState<{
@@ -96,6 +103,7 @@ export default function App() {
         setSavedTopics([]);
         setPyqAttempts([]);
         setSavedNotes([]);
+        setSavedMocks([]);
         setVerifiedUid(null);
       }
     });
@@ -109,6 +117,7 @@ export default function App() {
       setSavedTopics([]);
       setPyqAttempts([]);
       setSavedNotes([]);
+      setSavedMocks([]);
       return;
     }
 
@@ -142,10 +151,21 @@ export default function App() {
       }
     );
 
+    const unsubscribeMocks = subscribeUserMockTests(
+      verifiedUid,
+      (mocks) => {
+        setSavedMocks(mocks);
+      },
+      (err) => {
+        console.error('Mock tests listener error:', err.message);
+      }
+    );
+
     return () => {
       unsubscribeTopics();
       unsubscribeAttempts();
       unsubscribeNotes();
+      unsubscribeMocks();
     };
   }, [authReady, verifiedUid]);
 
@@ -343,6 +363,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenMockTest = () => {
+    setActivePaper(null);
+    setActiveNote(null);
+    setActiveView('mock');
+    setSearchError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleOpenProgress = () => {
     setActivePaper(null);
     setActiveNote(null);
@@ -416,6 +444,18 @@ export default function App() {
     }
   };
 
+  const handleSaveMockTest = async (
+    mockTest: Omit<MockTestBundle, 'id'>
+  ): Promise<SavedMockTestRecord | null> => {
+    if (!currentUser || !currentUser.emailVerified) return null;
+    return saveMockTest(currentUser.uid, mockTest);
+  };
+
+  const handleDeleteMockTest = async (mockId: string) => {
+    if (!currentUser || !currentUser.emailVerified) return;
+    await deleteMockTest(currentUser.uid, mockId);
+  };
+
   const handleAppendNoteQuestions = async (newQuestions: PracticeQuestion[]) => {
     if (!activeNote) return;
     const updatedQuestions = [...activeNote.questions, ...newQuestions].slice(0, 30);
@@ -451,6 +491,7 @@ export default function App() {
         onQuickJumpTab={handleQuickJumpTab}
         onOpenPapers={handleOpenPapers}
         onOpenNotes={() => handleOpenNotes('text')}
+        onOpenMockTest={handleOpenMockTest}
         onOpenProgress={handleOpenProgress}
         onOpenAuth={() => handleOpenAuth()}
         onSignOut={handleSignOut}
@@ -469,6 +510,7 @@ export default function App() {
             onOpenFeatured={handleOpenFeatured}
             onOpenPapers={handleOpenPapers}
             onOpenNotes={handleOpenNotes}
+            onOpenMockTest={handleOpenMockTest}
             onOpenProgress={handleOpenProgress}
             onSolvePaper={handleSolvePaper}
             onDeleteSavedTopic={handleDeleteSavedTopic}
@@ -477,6 +519,17 @@ export default function App() {
             savedTopics={savedTopics}
             savedNotes={savedNotes}
             pyqAttempts={pyqAttempts}
+          />
+        ) : activeView === 'mock' ? (
+          <MockTestStudio
+            initialExam={normalizeExamTrack(preferredLevel)}
+            isAuthenticated={isVerifiedUser}
+            savedMocks={savedMocks}
+            onSaveMockTest={handleSaveMockTest}
+            onDeleteMockTest={handleDeleteMockTest}
+            onSavePyqAttempt={handleSavePyqAttempt}
+            onBackHome={handleNavigateHome}
+            onOpenAuth={() => handleOpenAuth()}
           />
         ) : activeView === 'progress' ? (
           <ProgressDashboard
@@ -489,6 +542,7 @@ export default function App() {
             onOpenTopic={(topic) => handleOpenFeatured(topic, 'overview')}
             onOpenNote={(note) => handleOpenNotes(note.sourceType, note)}
             onOpenPapers={handleOpenPapers}
+            onOpenMockTest={handleOpenMockTest}
             onOpenNotesStudio={() => handleOpenNotes('text')}
             onDeleteAttempt={handleDeletePyqAttempt}
           />
@@ -549,6 +603,7 @@ export default function App() {
               pyqAttempts={pyqAttempts}
               onBackHome={handleNavigateHome}
               onOpenPaper={handleSolvePaper}
+              onOpenMockTest={handleOpenMockTest}
               onDeleteAttempt={handleDeletePyqAttempt}
             />
           )
@@ -619,6 +674,13 @@ export default function App() {
               className="hover:text-slate-900 transition-colors"
             >
               Practice
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenMockTest}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Mock Test
             </button>
             <button
               type="button"

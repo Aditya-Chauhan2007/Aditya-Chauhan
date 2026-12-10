@@ -270,6 +270,60 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMockTest(data, userId, mockId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'title',
+          'exam',
+          'subject',
+          'durationMinutes',
+          'answerMode',
+          'difficulty',
+          'sourceMix',
+          'positiveMarks',
+          'negativeMarks',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'title',
+          'exam',
+          'subject',
+          'durationMinutes',
+          'answerMode',
+          'difficulty',
+          'sourceMix',
+          'positiveMarks',
+          'negativeMarks',
+          'topicFocus',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == mockId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.exam is string && data.exam in ['JEE Main', 'NEET', 'UPSC CSE', 'GATE', 'SSC / Banking', 'Olympiad']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 180
+        && data.answerMode is string && data.answerMode in ['single', 'mixed', 'multiple']
+        && data.difficulty is string && data.difficulty in ['Concept Check', 'Application', 'Challenge', 'Mixed']
+        && data.sourceMix is string && data.sourceMix in ['mixed', 'pyq', 'ai']
+        && data.positiveMarks is number && data.positiveMarks >= 1 && data.positiveMarks <= 10
+        && data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 5
+        && (!('topicFocus' in data) || (data.topicFocus is string && data.topicFocus.size() >= 1 && data.topicFocus.size() <= 140))
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 30 && data.questions[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId);
       allow list: if isVerified() && resource.data.uid == request.auth.uid && userId == request.auth.uid;
@@ -381,6 +435,20 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['questions', 'updatedAt'])
           && incoming().questions.size() >= existing().questions.size();
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
+      }
+
+      match /mockTests/{mockId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(mockId);
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid && userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(mockId)
+          && isValidMockTest(incoming(), userId, mockId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(mockId);
       }
     }
   }
